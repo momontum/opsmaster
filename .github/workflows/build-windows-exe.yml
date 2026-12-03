@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "OpsMaster_Source.tar.xz.b64"
+      - "OpsMaster_SFTP_Fix.patch"
       - ".github/workflows/build-windows-exe.yml"
 
 permissions:
@@ -28,6 +29,8 @@ jobs:
           if (!(Test-Path "$project/main.py")) {
             throw "main.py was not found in the source bundle."
           }
+          git apply --check --directory=source/OpsMaster OpsMaster_SFTP_Fix.patch
+          git apply --directory=source/OpsMaster OpsMaster_SFTP_Fix.patch
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Set up Python
@@ -35,6 +38,12 @@ jobs:
         with:
           python-version: "3.11"
           architecture: "x64"
+
+      - name: Validate Python source
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          python -m compileall -q .
 
       - name: Install dependencies
         shell: pwsh
