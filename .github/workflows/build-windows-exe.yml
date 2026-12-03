@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "OpsMaster_Win10_x64_Source.zip"
+      - "OpsMaster_Source.tar.xz.b64"
+      - ".github/workflows/build-windows-exe.yml"
 
 permissions:
   contents: read
@@ -16,16 +17,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract source package
+      - name: Extract source bundle
         shell: pwsh
         run: |
-          if (!(Test-Path "OpsMaster_Win10_x64_Source.zip")) {
-            throw "Upload OpsMaster_Win10_x64_Source.zip to the repository root first."
-          }
-          Expand-Archive -LiteralPath "OpsMaster_Win10_x64_Source.zip" -DestinationPath "source" -Force
+          $encoded = (Get-Content -Raw "OpsMaster_Source.tar.xz.b64").Trim()
+          [IO.File]::WriteAllBytes("OpsMaster_Source.tar.xz", [Convert]::FromBase64String($encoded))
+          New-Item -ItemType Directory -Force -Path "source" | Out-Null
+          python -c "import tarfile; tarfile.open('OpsMaster_Source.tar.xz', 'r:xz').extractall('source')"
           $project = "source/OpsMaster"
           if (!(Test-Path "$project/main.py")) {
-            throw "main.py was not found in source/OpsMaster."
+            throw "main.py was not found in the source bundle."
           }
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
 
