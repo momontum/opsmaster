@@ -1,0 +1,90 @@
+--- a/opsmaster/ui.py
++++ b/opsmaster/ui.py
+@@ -1,4 +1,4 @@
+-import os,shlex,stat,datetime,base64
++import os,posixpath,shlex,stat,datetime,base64
+ from PySide6.QtCore import Qt,QTimer
+ from PySide6.QtWidgets import *
+ from .db import Store
+@@ -50,7 +50,7 @@
+                 self.key.text().strip(),self.group.text().strip() or "默认",self.notes.text(),self.mode.currentText(),self.metrics.value())
+ class MainWindow(QMainWindow):
+     def __init__(self):
+-        super().__init__();self.db=Store();self.current=None;self.command_task=None;self.shell=None;self.monitor=None
++        super().__init__();self.db=Store();self.current=None;self.command_task=None;self.shell=None;self.monitor=None;self._shutdown_pending=False
+         self.setWindowTitle("OpsMaster 2.2 · Linux Fleet Operations");self.resize(1500,940);self.setMinimumSize(1180,740);self.setStyleSheet(STYLE)
+         root=QWidget();self.setCentralWidget(root);outer=QHBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
+         side=QFrame();side.setObjectName("Sidebar");side.setFixedWidth(220);sl=QVBoxLayout(side)
+@@ -234,29 +234,40 @@
+     def sftp_list(self):
+         path=self.remote_path.text().strip() or "/"
+         def op(sf):
+-            items=sf.listdir_attr(path);items.sort(key=lambda a:(not stat.S_ISDIR(a.st_mode),a.filename.lower()));self.sftp_table.setRowCount(len(items))
+-            for i,a in enumerate(items):
++            items=sf.listdir_attr(path);items.sort(key=lambda a:(not stat.S_ISDIR(a.st_mode),a.filename.lower()))
++            self.sftp_table.setRowCount(len(items)+(1 if posixpath.normpath(path)!="/" else 0))
++            offset=0
++            if posixpath.normpath(path)!="/":
++                for j,v in enumerate(["..","上级目录","—","—"]):self.sftp_table.setItem(0,j,QTableWidgetItem(v))
++                offset=1
++            for i,a in enumerate(items,offset):
+                 vals=[a.filename,"目录" if stat.S_ISDIR(a.st_mode) else "文件",str(a.st_size),datetime.datetime.fromtimestamp(a.st_mtime).strftime("%Y-%m-%d %H:%M")]
+                 for j,v in enumerate(vals):self.sftp_table.setItem(i,j,QTableWidgetItem(v))
++            self.sftp_status.setText(f"{path} · {len(items)} 个项目")
+         self.with_sftp(op)
+     def sftp_enter(self,r,c):
+         name=self.sftp_table.item(r,0).text();typ=self.sftp_table.item(r,1).text()
+-        if typ=="目录":
+-            p=self.remote_path.text().rstrip("/")+"/"+name;self.remote_path.setText(os.path.normpath(p));self.sftp_list()
++        if name=="..":
++            self.remote_path.setText(posixpath.dirname(posixpath.normpath(self.remote_path.text())) or "/");self.sftp_list()
++        elif typ=="目录":
++            p=posixpath.join(self.remote_path.text().rstrip("/") or "/",name);self.remote_path.setText(posixpath.normpath(p));self.sftp_list()
+     def sftp_upload(self):
+         f,_=QFileDialog.getOpenFileName(self,"选择上传文件")
+-        if f:self.with_sftp(lambda sf:sf.put(f,self.remote_path.text().rstrip("/")+"/"+os.path.basename(f)));self.sftp_list()
++        if f:self.with_sftp(lambda sf:sf.put(f,posixpath.join(self.remote_path.text().rstrip("/") or "/",os.path.basename(f))));self.sftp_list()
+     def sftp_download(self):
+         r=self.sftp_table.currentRow()
+         if r<0:return
+         name=self.sftp_table.item(r,0).text();target,_=QFileDialog.getSaveFileName(self,"保存文件",name)
+-        if target:self.with_sftp(lambda sf:sf.get(self.remote_path.text().rstrip("/")+"/"+name,target))
++        if target:self.with_sftp(lambda sf:sf.get(posixpath.join(self.remote_path.text().rstrip("/") or "/",name),target))
+     def sftp_delete(self):
+         r=self.sftp_table.currentRow()
+         if r<0:return
+         name=self.sftp_table.item(r,0).text()
+-        if QMessageBox.question(self,"删除远程文件",f"确认删除 {name}？")==QMessageBox.Yes:
+-            self.with_sftp(lambda sf:sf.remove(self.remote_path.text().rstrip("/")+"/"+name));self.sftp_list()
++        typ=self.sftp_table.item(r,1).text()
++        if typ=="上级目录":return
++        if QMessageBox.question(self,"删除远程项目",f"确认删除 {name}？\n目录必须为空才能删除。")==QMessageBox.Yes:
++            remote=posixpath.join(self.remote_path.text().rstrip("/") or "/",name)
++            self.with_sftp(lambda sf:sf.rmdir(remote) if typ=="目录" else sf.remove(remote));self.sftp_list()
+     def command_page(self,kind):
+         w=QWidget();l=QVBoxLayout(w);bar=QHBoxLayout();combo=QComboBox()
+         if kind=="docker":self.docker_server=combo
+@@ -345,7 +356,21 @@
+         "生产建议：使用专用运维账号、最小 sudo 权限、VPN/内网访问和堡垒机策略。"]:
+             x=QLabel("• "+t);x.setWordWrap(True);x.setStyleSheet("border:0;padding:8px");fl.addWidget(x)
+         l.addWidget(f);l.addStretch();return w
++    def _try_finish_close(self):
++        workers=[self.monitor,self.command_task,self.shell]
++        if not any(worker and worker.isRunning() for worker in workers):
++            self.shell=None
++            self.close()
++
+     def closeEvent(self,event):
+-        self.stop_shell()
+-        if self.monitor and self.monitor.isRunning():self.monitor.wait(2000)
++        if self.shell:self.shell.stop()
++        workers=[self.monitor,self.command_task,self.shell]
++        running=[worker for worker in workers if worker and worker.isRunning()]
++        if running:
++            event.ignore()
++            if not self._shutdown_pending:
++                self._shutdown_pending=True
++                self.setEnabled(False)
++                for worker in running:worker.finished.connect(self._try_finish_close)
++            return
+         event.accept()
