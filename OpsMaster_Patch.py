@@ -248,3 +248,84 @@ ssh_path.write_text(ssh_source,encoding="utf-8")
 path.write_text(source, encoding="utf-8")
 
 # Build diagnostics: capture monitoring and worker source in Actions logs.
+
+
+# OpsMaster 2.3 monitoring fallback and dashboard diagnostics.
+monitor_path = project / "opsmaster" / "monitoring.py"
+monitor_source = monitor_path.read_text(encoding="utf-8")
+old_collect = '''        if mode in ("hybrid", "agent"):
+            try:
+                metrics = node_exporter_metrics(server)
+                return server["id"], server["name"], metrics, None
+            except Exception as exc:
+                if mode == "agent":
+                    return server["id"], server["name"], None, f"Agent 不可用：{exc}"
+        try:
+            return server["id"], server["name"], ssh_metrics(server), None
+        except Exception as exc:
+            return server["id"], server["name"], None, str(exc)'''
+new_collect = '''        node_error = None
+        if mode in ("hybrid", "agent"):
+            try:
+                metrics = node_exporter_metrics(server)
+                return server["id"], server["name"], metrics, None
+            except Exception as exc:
+                node_error = f"Node Exporter {server.get('host')}:{server.get('metrics_port') or 9100} 不可用：{type(exc).__name__}: {exc}"
+                if mode == "agent":
+                    return server["id"], server["name"], None, node_error
+        try:
+            metrics = ssh_metrics(server)
+            metrics["source"] = "ssh_fallback" if node_error else "ssh"
+            return server["id"], server["name"], metrics, None
+        except Exception as exc:
+            ssh_error = f"SSH 采集失败：{type(exc).__name__}: {exc}"
+            detail = f"{node_error}；{ssh_error}" if node_error else ssh_error
+            return server["id"], server["name"], None, detail'''
+if monitor_source.count(old_collect) != 1:
+    raise SystemExit("FleetMonitor.collect_one anchor mismatch")
+monitor_path.write_text(monitor_source.replace(old_collect, new_collect, 1), encoding="utf-8")
+
+ui_source = path.read_text(encoding="utf-8")
+old_init = "super().__init__();self.db=Store();self.current=None;self.command_task=None;self.shell=None;self.monitor=None;self._shutdown_pending=False"
+new_init = "super().__init__();self.db=Store();self.current=None;self.command_task=None;self.shell=None;self.monitor=None;self._shutdown_pending=False;self._monitor_state={}"
+if ui_source.count(old_init) != 1:
+    raise SystemExit("MainWindow init diagnostics anchor mismatch")
+ui_source = ui_source.replace(old_init, new_init, 1)
+
+old_metrics = '''        for sid,name,m,err in results:
+            if m:
+                online+=1;self.db.save_metrics(sid,m)
+                cpu=m.get("cpu",0) or 0;mem=m.get("memory",0) or 0;disk=m.get("disk",0) or 0
+                if cpu>85 or mem>90 or disk>85:alerts+=1'''
+new_metrics = '''        for sid,name,m,err in results:
+            if m:
+                self._monitor_state[sid]={"status":"在线","error":"","source":m.get("source","—")}
+                online+=1;self.db.save_metrics(sid,m)
+                cpu=m.get("cpu",0) or 0;mem=m.get("memory",0) or 0;disk=m.get("disk",0) or 0
+                if cpu>85 or mem>90 or disk>85:alerts+=1
+            else:
+                self._monitor_state[sid]={"status":"采集失败","error":err or "未返回错误详情","source":"—"}'''
+if ui_source.count(old_metrics) != 1:
+    raise SystemExit("metrics_ready state anchor mismatch")
+ui_source=ui_source.replace(old_metrics,new_metrics,1)
+
+old_status = '''        self.statusBar().showMessage(f"采集完成：在线 {online}/{len(results)} · 告警 {alerts}")'''
+new_status = '''        self.refresh_dashboard()
+        self.statusBar().showMessage(f"采集完成：在线 {online}/{len(results)} · 失败 {len(results)-online} · 告警 {alerts}")'''
+if ui_source.count(old_status) != 1:
+    raise SystemExit("metrics_ready completion anchor mismatch")
+ui_source=ui_source.replace(old_status,new_status,1)
+
+old_dash = '''            else:
+                vals=[s["name"],"等待采集","—","—","—","—","—"]
+            for j,v in enumerate(vals):self.overview.setItem(i,j,QTableWidgetItem(str(v)))'''
+new_dash = '''            else:
+                state=self._monitor_state.get(s["id"],{})
+                status=state.get("status","等待采集")
+                error=state.get("error","")
+                vals=[s["name"],(status+"："+error[:90]) if error else status,"—","—","—","—",state.get("source","—")]
+            for j,v in enumerate(vals):self.overview.setItem(i,j,QTableWidgetItem(str(v)))'''
+if ui_source.count(old_dash) != 1:
+    raise SystemExit("dashboard error display anchor mismatch")
+ui_source=ui_source.replace(old_dash,new_dash,1)
+path.write_text(ui_source,encoding="utf-8")
