@@ -18,7 +18,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract source bundle
+      - name: Extract source bundle and apply fixes
         shell: pwsh
         run: |
           $encoded = (Get-Content -Raw "OpsMaster_Source.tar.xz.b64").Trim()
@@ -29,8 +29,10 @@ jobs:
           if (!(Test-Path "$project/main.py")) {
             throw "main.py was not found in the source bundle."
           }
-          git apply --check --directory=source/OpsMaster OpsMaster_SFTP_Fix.patch
-          git apply --directory=source/OpsMaster OpsMaster_SFTP_Fix.patch
+          Push-Location $project
+          git apply --check "$env:GITHUB_WORKSPACE/OpsMaster_SFTP_Fix.patch"
+          git apply "$env:GITHUB_WORKSPACE/OpsMaster_SFTP_Fix.patch"
+          Pop-Location
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Set up Python
