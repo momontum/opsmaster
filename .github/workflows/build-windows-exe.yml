@@ -56,7 +56,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Location $env:PROJECT_DIR
-          pyinstaller --noconfirm --clean --onefile --windowed --name OpsMaster --collect-all PySide6 --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name OpsMaster --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
