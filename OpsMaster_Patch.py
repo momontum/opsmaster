@@ -246,3 +246,5 @@ ssh_source=ssh_source.replace(connect_anchor,connect_replacement,1)
 ssh_path.write_text(ssh_source,encoding="utf-8")
 
 path.write_text(source, encoding="utf-8")
+
+# Build diagnostics: capture monitoring and worker source in Actions logs.
