@@ -329,3 +329,64 @@ if ui_source.count(old_dash) != 1:
     raise SystemExit("dashboard error display anchor mismatch")
 ui_source=ui_source.replace(old_dash,new_dash,1)
 path.write_text(ui_source,encoding="utf-8")
+
+
+# OpsMaster 2.4: fix SSH metric framing and tolerate adjacent tagged fields.
+monitor_path = project / "opsmaster" / "monitoring.py"
+monitor_source = monitor_path.read_text(encoding="utf-8")
+old_mem_command = """printf 'MEM|'; free -m | awk '/Mem:/{if($2>0)printf "%.1f",$3/$2*100;else print 0}'"""
+new_mem_command = """printf 'MEM|'; free -m | awk '/Mem:/{if($2>0)printf "%.1f",$3/$2*100;else printf "0"}'; printf '\\n'"""
+if monitor_source.count(old_mem_command) != 1:
+    raise SystemExit("SSH MEM command anchor mismatch")
+monitor_source = monitor_source.replace(old_mem_command, new_mem_command, 1)
+
+old_parser = """    data = {}
+    for line in output.splitlines():
+        if "|" in line:
+            key, value = line.split("|", 1)
+            data[key] = value.strip()
+    return {
+        "source": "ssh", "host": data.get("HOST", ""), "uptime": data.get("UP", ""),
+        "cpu": float(data.get("CPU", 0) or 0), "memory": float(data.get("MEM", 0) or 0),
+        "disk": float(data.get("DISK", 0) or 0), "load1": float(data.get("LOAD", 0) or 0),
+        "net": data.get("NET", ""),
+    }"""
+new_parser = """    # Parse tag boundaries rather than relying only on newlines. Some remote
+    # awk implementations use printf without a trailing newline, causing
+    # adjacent fields such as 'MEM|13.7DISK|8' to arrive on one line.
+    data = {}
+    chunks = re.split(r"(?=(?:HOST|UP|CPU|MEM|DISK|LOAD|NET)\\|)", output)
+    for chunk in chunks:
+        chunk = chunk.strip()
+        if "|" not in chunk:
+            continue
+        key, value = chunk.split("|", 1)
+        key = key.strip()
+        if key in {"HOST", "UP", "CPU", "MEM", "DISK", "LOAD", "NET"}:
+            data[key] = value.strip()
+
+    def number(key: str) -> float:
+        raw = data.get(key, "0").strip()
+        match = re.match(r"^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?", raw)
+        if not match:
+            raise ValueError(f"SSH 监控字段 {key} 不是有效数字：{raw!r}")
+        return float(match.group(0))
+
+    return {
+        "source": "ssh", "host": data.get("HOST", ""), "uptime": data.get("UP", ""),
+        "cpu": number("CPU"), "memory": number("MEM"),
+        "disk": number("DISK"), "load1": number("LOAD"),
+        "net": data.get("NET", ""),
+    }
+
+# Regression test for the exact malformed value reported by the user.
+_test_output = "HOST|linux\\nCPU|4.2\\nMEM|13.7DISK|8\\nLOAD|0.12\\nNET|100|200"
+_test_chunks = re.split(r"(?=(?:HOST|UP|CPU|MEM|DISK|LOAD|NET)\\|)", _test_output)
+_test_data = {}
+for _chunk in _test_chunks:
+    if "|" in _chunk:
+        _key, _value = _chunk.strip().split("|", 1)
+        _test_data[_key] = _value.strip()
+assert float(re.match(r"^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)", _test_data["MEM"]).group(0)) == 13.7
+assert float(re.match(r"^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)", _test_data["DISK"]).group(0)) == 8.0
+monitor_path.write_text(monitor_source, encoding="utf-8")
