@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - "OpsMaster_Source.tar.xz.b64"
-      - "OpsMaster_SFTP_Fix.patch"
+      - "OpsMaster_Patch.py"
       - ".github/workflows/build-windows-exe.yml"
 
 permissions:
@@ -29,10 +29,7 @@ jobs:
           if (!(Test-Path "$project/main.py")) {
             throw "main.py was not found in the source bundle."
           }
-          Push-Location $project
-          git apply --check "$env:GITHUB_WORKSPACE/OpsMaster_SFTP_Fix.patch"
-          git apply "$env:GITHUB_WORKSPACE/OpsMaster_SFTP_Fix.patch"
-          Pop-Location
+          python OpsMaster_Patch.py $project
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Set up Python
