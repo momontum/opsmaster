@@ -28,6 +28,10 @@ jobs:
           $project = "source/OpsMaster"
           Write-Host "=== SOURCE FILES ==="
           Get-ChildItem $project -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+          Write-Host "=== UI SOURCE ==="
+          Get-Content "$project/opsmaster/ui.py" | ForEach-Object { Write-Host $_ }
+          Write-Host "=== SSH SOURCE ==="
+          Get-Content "$project/opsmaster/ssh.py" | ForEach-Object { Write-Host $_ }
           Write-Host "=== SSH AUTH CODE ==="
           Get-ChildItem $project -Recurse -Filter *.py | Select-String -Pattern 'SSHClient|\.connect\(|auth_password|password=|keyring|get_password|set_password|password' -Context 2,3 | ForEach-Object { Write-Host ("{0}:{1}: {2}" -f $_.Path,$_.LineNumber,$_.Line) }
           if (!(Test-Path "$project/main.py")) {
