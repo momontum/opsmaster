@@ -69,4 +69,133 @@ for old, new in replacements:
     if count != 1:
         raise SystemExit(f"Expected exactly one match ({count}): {old[:80]!r}")
     source = source.replace(old, new, 1)
+
+# Repair the SSH credential workflow. Passwords belong in Windows Credential Manager,
+# never in the private-key path field or SQLite.
+source = source.replace(
+    "from .ssh import SSHClient,get_password,set_password",
+    "from .ssh import SSHClient,get_password,set_password,delete_password",
+    1,
+)
+old_dialog = '''        self.user=QLineEdit("ops");self.auth=QComboBox();self.auth.addItems(["key","password"]);self.key=QLineEdit()
+        self.group=QLineEdit("生产");self.notes=QLineEdit();self.mode=QComboBox();self.mode.addItems(["hybrid","ssh","agent"])
+        self.metrics=QSpinBox();self.metrics.setRange(1,65535);self.metrics.setValue(9100)
+        for label,x in [("显示名称",self.name),("主机/IP",self.host),("SSH端口",self.port),("SSH用户",self.user),("认证",self.auth),("私钥路径",self.key),("分组",self.group),("监控模式",self.mode),("Node Exporter端口",self.metrics),("备注",self.notes)]:f.addRow(label,x)'''
+new_dialog = '''        self.user=QLineEdit("ops");self.auth=QComboBox();self.auth.addItems(["password","key"])
+        self.key=QLineEdit();self.key.setPlaceholderText("例如 C:/Users/用户名/.ssh/id_ed25519")
+        self.password=QLineEdit();self.password.setEchoMode(QLineEdit.Password);self.password.setPlaceholderText("输入 Linux SSH 登录密码")
+        self.key_label=QLabel("私钥路径");self.password_label=QLabel("SSH 密码")
+        self.group=QLineEdit("生产");self.notes=QLineEdit();self.mode=QComboBox();self.mode.addItems(["hybrid","ssh","agent"])
+        self.metrics=QSpinBox();self.metrics.setRange(1,65535);self.metrics.setValue(9100)
+        for label,x in [("显示名称",self.name),("主机/IP",self.host),("SSH端口",self.port),("SSH用户",self.user),("认证",self.auth)]:
+            f.addRow(label,x)
+        f.addRow(self.password_label,self.password);f.addRow(self.key_label,self.key)
+        for label,x in [("分组",self.group),("监控模式",self.mode),("Node Exporter端口",self.metrics),("备注",self.notes)]:f.addRow(label,x)
+        self.auth.currentTextChanged.connect(self.update_auth_fields)'''
+if source.count(old_dialog) != 1:
+    raise SystemExit("ServerDialog controls anchor mismatch")
+source=source.replace(old_dialog,new_dialog,1)
+old_row='''            self.notes.setText(row.get("notes") or "");self.mode.setCurrentText(row.get("monitor_mode","hybrid"));self.metrics.setValue(row.get("metrics_port") or 9100)
+    def data(self):'''
+new_row='''            self.notes.setText(row.get("notes") or "");self.mode.setCurrentText(row.get("monitor_mode","hybrid"));self.metrics.setValue(row.get("metrics_port") or 9100)
+            if row.get("auth")=="password":
+                self.password.setPlaceholderText("留空保留现有密码；如需更换请重新输入")
+        self.update_auth_fields(self.auth.currentText())
+    def update_auth_fields(self, auth):
+        is_password = auth == "password"
+        self.password_label.setVisible(is_password);self.password.setVisible(is_password)
+        self.key_label.setVisible(not is_password);self.key.setVisible(not is_password)
+    def data(self):'''
+if source.count(old_row) != 1:
+    raise SystemExit("ServerDialog row anchor mismatch")
+source=source.replace(old_row,new_row,1)
+# Replace add/edit/test handlers together, so a saved password is tied to the exact
+# username/host/port credential key consumed by every SSH worker.
+start='''    def add_asset(self):
+        d=ServerDialog(self)
+        if d.exec()==QDialog.Accepted:
+            data=d.data()
+            if not data[0] or not data[1] or not data[3]:return QMessageBox.warning(self,"校验","名称、主机和用户必填")
+            self.db.add_server(data);self.refresh_assets()
+            if data[4]=="password":
+                p,ok=QInputDialog.getText(self,"SSH 凭据","输入密码（存入 Windows 凭据管理器）",QLineEdit.Password)
+                if ok and p:
+                    try:set_password(dict(zip(["name","host","port","username","auth","keyfile","group_name","notes","monitor_mode","metrics_port"],data)),p)
+                    except Exception as e:QMessageBox.warning(self,"凭据错误",str(e))
+    def edit_asset(self):
+        s=self.selected_asset()
+        if not s:return
+        d=ServerDialog(self,s)
+        if d.exec()==QDialog.Accepted:self.db.update_server(s["id"],d.data());self.refresh_assets()
+    def delete_asset(self):
+        s=self.selected_asset()
+        if s and QMessageBox.question(self,"删除",f"确认删除资产 {s['name']}？")==QMessageBox.Yes:self.db.delete_server(s["id"]);self.refresh_assets()
+    def test_asset(self):
+        s=self.selected_asset()
+        if s:self.task(s,"hostname && id",lambda r,e:QMessageBox.information(self,"SSH 测试",e if e else r["output"]))'''
+end='''    def _save_asset_password(self, data, password):
+        if data[4] != "password":
+            return
+        if not password:
+            raise ValueError("密码认证必须填写 SSH 登录密码")
+        server=dict(zip(["name","host","port","username","auth","keyfile","group_name","notes","monitor_mode","metrics_port"],data))
+        set_password(server,password)
+    def add_asset(self):
+        d=ServerDialog(self)
+        if d.exec()!=QDialog.Accepted:return
+        data=d.data()
+        if not data[0] or not data[1] or not data[3]:
+            return QMessageBox.warning(self,"校验","名称、主机和用户必填")
+        try:
+            if data[4]=="password":self._save_asset_password(data,d.password.text())
+            self.db.add_server(data);self.refresh_assets()
+        except Exception as e:
+            QMessageBox.critical(self,"保存失败",f"服务器未保存：{e}")
+    def edit_asset(self):
+        s=self.selected_asset()
+        if not s:return
+        d=ServerDialog(self,s)
+        if d.exec()!=QDialog.Accepted:return
+        data=d.data()
+        try:
+            if data[4]=="password" and d.password.text():
+                self._save_asset_password(data,d.password.text())
+            elif data[4]=="password":
+                # Keep the previous secret only when the credential identity is unchanged.
+                same=(data[1]==s["host"] and data[2]==s["port"] and data[3]==s["username"])
+                if not same or not get_password(s):
+                    return QMessageBox.warning(self,"缺少密码","主机、端口或用户已变化，请输入新的 SSH 密码后重新保存")
+            self.db.update_server(s["id"],data);self.refresh_assets()
+        except Exception as e:QMessageBox.critical(self,"保存失败",str(e))
+    def delete_asset(self):
+        s=self.selected_asset()
+        if s and QMessageBox.question(self,"删除",f"确认删除资产 {s['name']}？")==QMessageBox.Yes:
+            delete_password(s);self.db.delete_server(s["id"]);self.refresh_assets()
+    def ensure_password(self,s):
+        if s.get("auth")!="password":return True
+        password=get_password(s)
+        if password:return True
+        password,ok=QInputDialog.getText(self,"SSH 登录密码",f"请输入 {s['username']}@{s['host']} 的 SSH 密码",QLineEdit.Password)
+        if not ok or not password:return False
+        try:set_password(s,password);return True
+        except Exception as e:
+            QMessageBox.critical(self,"凭据保存失败",str(e));return False
+    def test_asset(self):
+        s=self.selected_asset()
+        if not s:return
+        if not self.ensure_password(s):return
+        self.task(s,"hostname && id",lambda r,e:QMessageBox.information(self,"SSH 测试",e if e else r["output"]))'''
+if source.count(start) != 1:
+    raise SystemExit("asset handler anchor mismatch")
+source=source.replace(start,end,1)
+# Ensure terminal and SFTP can recover older records created without a stored password.
+source=source.replace('''        self.stop_shell();self.shell=InteractiveShell(s);''','''        if not self.ensure_password(s):return
+        self.stop_shell();self.shell=InteractiveShell(s);''',1)
+source=source.replace('''        if not s:return
+        c=None
+        try:c=SSHClient(s).connect(get_password(s));''','''        if not s:return
+        if not self.ensure_password(s):return
+        c=None
+        try:c=SSHClient(s).connect(get_password(s));''',1)
+
 path.write_text(source, encoding="utf-8")
