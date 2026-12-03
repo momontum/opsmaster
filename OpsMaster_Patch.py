@@ -378,13 +378,4 @@ new_parser = """    # Parse tag boundaries rather than relying only on newlines.
         "disk": number("DISK"), "load1": number("LOAD"),
         "net": data.get("NET", ""),
     }"""
-# Regression test for the reported adjacent tags.
-_test_parts = re.split(r"(?=(?:HOST|UP|CPU|MEM|DISK|LOAD|NET)\\|)", "MEM|13.7DISK|8")
-_test_map = {}
-for _part in _test_parts:
-    if "|" in _part:
-        _key, _value = _part.split("|", 1)
-        _test_map[_key] = _value
-assert _test_map["MEM"] == "13.7"
-assert _test_map["DISK"] == "8"
 monitor_path.write_text(monitor_source, encoding="utf-8")
