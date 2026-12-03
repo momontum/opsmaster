@@ -198,4 +198,51 @@ source=source.replace('''        if not s:return
         c=None
         try:c=SSHClient(s).connect(get_password(s));''',1)
 
+
+# Harden SSH TCP/banner negotiation and provide actionable diagnostics.
+ssh_path = project / "opsmaster" / "ssh.py"
+ssh_source = ssh_path.read_text(encoding="utf-8")
+if "import os, paramiko, keyring" not in ssh_source:
+    raise SystemExit("SSH import anchor mismatch")
+ssh_source = ssh_source.replace(
+    "import os, paramiko, keyring",
+    "import os, socket, paramiko, keyring",
+    1,
+)
+timeout_anchor = "timeout=timeout,banner_timeout=timeout,auth_timeout=timeout,"
+if ssh_source.count(timeout_anchor) != 1:
+    raise SystemExit("SSH timeout anchor mismatch")
+ssh_source = ssh_source.replace(
+    timeout_anchor,
+    "timeout=timeout,banner_timeout=max(timeout,30),auth_timeout=max(timeout,30),",
+    1,
+)
+connect_anchor = "        self.client.connect(**kw)\n        return self"
+connect_replacement = """        sock=None
+        try:
+            # Separate TCP reachability from SSH protocol negotiation so that
+            # firewalls, port-forwarding mistakes and non-SSH services are clearer.
+            sock=socket.create_connection((s["host"],int(s.get("port",22))),timeout=timeout)
+            self.client.connect(sock=sock,**kw)
+        except socket.timeout as exc:
+            if sock:sock.close()
+            raise TimeoutError(f"连接 {s['host']}:{s.get('port',22)} 超时：请检查网络、安全组和端口转发") from exc
+        except paramiko.SSHException as exc:
+            if sock and not self.client.get_transport():sock.close()
+            message=str(exc)
+            if "Error reading SSH protocol banner" in message or "banner" in message.lower():
+                raise ConnectionError(
+                    f"已连接到 {s['host']}:{s.get('port',22)}，但 30 秒内未收到 SSH 协议 Banner。"
+                    "请确认该端口运行的是 sshd，而不是 Web/代理服务；并检查云安全组、防火墙、端口转发及 sshd 状态。"
+                ) from exc
+            raise
+        except Exception:
+            if sock and not self.client.get_transport():sock.close()
+            raise
+        return self"""
+if ssh_source.count(connect_anchor) != 1:
+    raise SystemExit("SSH connect anchor mismatch")
+ssh_source=ssh_source.replace(connect_anchor,connect_replacement,1)
+ssh_path.write_text(ssh_source,encoding="utf-8")
+
 path.write_text(source, encoding="utf-8")
