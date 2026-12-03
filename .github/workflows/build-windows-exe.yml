@@ -1,0 +1,57 @@
+name: Build OpsMaster Windows x64 EXE
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "OpsMaster_Win10_x64_Source.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract source package
+        shell: pwsh
+        run: |
+          if (!(Test-Path "OpsMaster_Win10_x64_Source.zip")) {
+            throw "Upload OpsMaster_Win10_x64_Source.zip to the repository root first."
+          }
+          Expand-Archive -LiteralPath "OpsMaster_Win10_x64_Source.zip" -DestinationPath "source" -Force
+          $project = "source/OpsMaster"
+          if (!(Test-Path "$project/main.py")) {
+            throw "main.py was not found in source/OpsMaster."
+          }
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install "pyinstaller>=6.10,<7"
+
+      - name: Build single-file EXE
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          pyinstaller --noconfirm --clean --onefile --windowed --name OpsMaster --collect-all PySide6 --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpsMaster-Windows-x64
+          path: ${{ env.PROJECT_DIR }}/dist/OpsMaster.exe
+          if-no-files-found: error
