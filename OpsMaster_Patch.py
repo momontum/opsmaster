@@ -377,16 +377,14 @@ new_parser = """    # Parse tag boundaries rather than relying only on newlines.
         "cpu": number("CPU"), "memory": number("MEM"),
         "disk": number("DISK"), "load1": number("LOAD"),
         "net": data.get("NET", ""),
-    }
-
-# Regression test for the exact malformed value reported by the user.
-_test_output = "HOST|linux\\nCPU|4.2\\nMEM|13.7DISK|8\\nLOAD|0.12\\nNET|100|200"
-_test_chunks = re.split(r"(?=(?:HOST|UP|CPU|MEM|DISK|LOAD|NET)\\|)", _test_output)
-_test_data = {}
-for _chunk in _test_chunks:
-    if "|" in _chunk:
-        _key, _value = _chunk.strip().split("|", 1)
-        _test_data[_key] = _value.strip()
-assert float(re.match(r"^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)", _test_data["MEM"]).group(0)) == 13.7
-assert float(re.match(r"^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)", _test_data["DISK"]).group(0)) == 8.0
+    }"""
+# Regression test for the reported adjacent tags.
+_test_parts = re.split(r"(?=(?:HOST|UP|CPU|MEM|DISK|LOAD|NET)\\|)", "MEM|13.7DISK|8")
+_test_map = {}
+for _part in _test_parts:
+    if "|" in _part:
+        _key, _value = _part.split("|", 1)
+        _test_map[_key] = _value
+assert _test_map["MEM"] == "13.7"
+assert _test_map["DISK"] == "8"
 monitor_path.write_text(monitor_source, encoding="utf-8")
