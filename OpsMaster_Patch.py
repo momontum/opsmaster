@@ -379,3 +379,242 @@ new_parser = """    # Parse tag boundaries rather than relying only on newlines.
         "net": data.get("NET", ""),
     }"""
 monitor_path.write_text(monitor_source, encoding="utf-8")
+
+
+# ===== OpsMaster 2.5 feature set =====
+ui_path = project / "opsmaster" / "ui.py"
+ui = ui_path.read_text(encoding="utf-8")
+ui = ui.replace("from PySide6.QtCore import Qt,QTimer","from PySide6.QtCore import Qt,QTimer,QSettings,QUrl",1)
+ui = ui.replace("from PySide6.QtWidgets import *","from PySide6.QtWidgets import *\nfrom PySide6.QtGui import QPainter,QPen,QColor,QFont,QDesktopServices",1)
+ui = ui.replace("import os,posixpath,shlex,stat,datetime,base64","import os,posixpath,shlex,stat,datetime,base64,sqlite3,csv,time,socket",1)
+if "sqlite3,csv,time,socket" not in ui:
+    ui = ui.replace("import os,shlex,stat,datetime,base64","import os,shlex,stat,datetime,base64,sqlite3,csv,time,socket",1)
+
+ui += r'''
+
+class MetricHistory:
+    def __init__(self):
+        root=os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"),".local","share")
+        self.directory=os.path.join(root,"OpsMaster");os.makedirs(self.directory,exist_ok=True)
+        self.path=os.path.join(self.directory,"metrics_history.db")
+        with sqlite3.connect(self.path) as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS metrics(
+                id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, ts REAL NOT NULL,
+                cpu REAL,memory REAL,disk REAL,load1 REAL,latency_ms REAL,source TEXT)""")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_metrics_server_ts ON metrics(server_id,ts)")
+            c.commit()
+    def add(self,sid,m,days=30):
+        vals=[]
+        for k in ("cpu","memory","disk","load1","latency_ms"):
+            try: vals.append(float(m[k]) if m.get(k) is not None else None)
+            except (TypeError,ValueError): vals.append(None)
+        with sqlite3.connect(self.path,timeout=15) as c:
+            c.execute("INSERT INTO metrics(server_id,ts,cpu,memory,disk,load1,latency_ms,source) VALUES(?,?,?,?,?,?,?,?)",
+                (int(sid),time.time(),*vals,str(m.get("source") or "")))
+            c.execute("DELETE FROM metrics WHERE ts<?",(time.time()-max(1,int(days))*86400,))
+            c.commit()
+    def query(self,sid,metric,since):
+        if metric not in {"cpu","memory","disk","load1","latency_ms"}:return []
+        with sqlite3.connect(self.path,timeout=15) as c:
+            return c.execute(f"SELECT ts,{metric} FROM metrics WHERE server_id=? AND ts>=? AND {metric} IS NOT NULL ORDER BY ts",(int(sid),float(since))).fetchall()
+    def purge(self,days):
+        with sqlite3.connect(self.path,timeout=15) as c:
+            cur=c.execute("DELETE FROM metrics WHERE ts<?",(time.time()-max(1,int(days))*86400,));c.commit();return cur.rowcount
+    def export_csv(self,path):
+        with sqlite3.connect(self.path,timeout=15) as c:
+            rows=c.execute("SELECT server_id,datetime(ts,'unixepoch','localtime'),cpu,memory,disk,load1,latency_ms,source FROM metrics ORDER BY ts").fetchall()
+        with open(path,"w",newline="",encoding="utf-8-sig") as f:
+            w=csv.writer(f);w.writerow(["服务器ID","采集时间","CPU%","内存%","磁盘%","Load1","TCP延迟ms","来源"]);w.writerows(rows)
+        return len(rows)
+
+class MetricChart(QWidget):
+    def __init__(self,parent=None):
+        super().__init__(parent);self.setMinimumHeight(290);self.points=[];self.title="监控趋势"
+    def set_data(self,points,title):
+        self.points=points;self.title=title;self.update()
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing);p.fillRect(self.rect(),QColor("#101b29"))
+        left,right,top,bottom=60,20,42,38;pw=max(1,self.width()-left-right);ph=max(1,self.height()-top-bottom)
+        p.setPen(QColor("#e5edf6"));p.setFont(QFont("Microsoft YaHei UI",10,QFont.Bold));p.drawText(18,25,self.title)
+        vals=[float(v) for _,v in self.points if v is not None]
+        if not vals:
+            p.setPen(QColor("#91a8bf"));p.drawText(self.rect(),Qt.AlignCenter,"暂无历史数据，请等待采集或调整时间范围");return
+        lo=min(0.0,min(vals));hi=max(vals);hi=hi if hi>lo else lo+1;hi+=(hi-lo)*.12
+        lo=max(0,lo-(hi-lo)*.05)
+        for i in range(5):
+            y=top+int(ph*i/4);p.setPen(QColor("#2b3d52"));p.drawLine(left,y,left+pw,y)
+            p.setPen(QColor("#91a8bf"));p.drawText(5,y+4,48,16,Qt.AlignRight,f"{hi-(hi-lo)*i/4:.1f}")
+        ts=[float(t) for t,_ in self.points];t0=min(ts);t1=max(ts) if max(ts)>min(ts) else min(ts)+1
+        from PySide6.QtCore import QPointF
+        p.setPen(QPen(QColor("#62d7c6"),2));prev=None
+        for t,v in self.points:
+            x=left+(float(t)-t0)/(t1-t0)*pw;y=top+(hi-float(v))/(hi-lo)*ph
+            pt=QPointF(x,y)
+            if prev is not None:p.drawLine(prev,pt)
+            p.drawEllipse(pt,2.5,2.5);prev=pt
+        p.setPen(QColor("#91a8bf"));p.drawText(left,self.height()-9,pw,16,Qt.AlignLeft,datetime.datetime.fromtimestamp(t0).strftime("%m-%d %H:%M"))
+        p.drawText(left,self.height()-9,pw,16,Qt.AlignRight,datetime.datetime.fromtimestamp(t1).strftime("%m-%d %H:%M"))
+
+# History store is deliberately separate from the existing asset database.
+if ui.count("self.db=Store();") != 1: raise SystemExit("2.5 store init anchor mismatch")
+ui=ui.replace("self.db=Store();","self.db=Store();self.history=MetricHistory();self.settings_store=QSettings('OpsMaster','OpsMaster');self._latest_metrics={};",1)
+ui=ui.replace('self.setWindowTitle("OpsMaster 2.2 · Linux Fleet Operations")','self.setWindowTitle("OpsMaster 2.5 · Linux Fleet Operations")',1)
+ui=ui.replace('sl.addStretch();sl.addWidget(QLabel("v2.2.0 · Windows x64"))','sl.addStretch();sl.addWidget(QLabel("v2.5.0 · Windows x64"))',1)
+ui=ui.replace("self.timer.start(15000)","self.timer.start(max(5,int(self.settings_store.value('monitor_interval_sec',15)))*1000)",1)
+if ui.count("self.db.save_metrics(sid,m)") != 1: raise SystemExit("2.5 metric save anchor mismatch")
+ui=ui.replace("self.db.save_metrics(sid,m)","self.db.save_metrics(sid,m)\n                self._latest_metrics[sid]=dict(m)\n                self.history.add(sid,m,int(self.settings_store.value('retention_days',30)))",1)
+if ui.count("self.monitor=FleetMonitor(ss,12);") != 1: raise SystemExit("2.5 monitor worker anchor mismatch")
+ui=ui.replace("self.monitor=FleetMonitor(ss,12);","self.monitor=FleetMonitor(ss,12);self.monitor.latency_timeout=int(self.settings_store.value('latency_timeout_sec',3));",1)
+
+# Add TCP connect timing (milliseconds) to the existing Hybrid result.
+mon_path=project/"opsmaster"/"monitoring.py";mon=mon_path.read_text(encoding="utf-8")
+mon=mon.replace("import re\n","import re\nimport socket\nimport time\n",1)
+mon += r'''
+_original_collect_one_latency = FleetMonitor.collect_one
+def _collect_one_latency(self,server):
+    latency=None
+    try:
+        start=time.perf_counter()
+        with socket.create_connection((server["host"],int(server.get("port",22))),timeout=max(1,int(getattr(self,"latency_timeout",3)))):
+            latency=round((time.perf_counter()-start)*1000,1)
+    except Exception:pass
+    sid,name,metrics,error=_original_collect_one_latency(self,server)
+    if metrics is not None:metrics["latency_ms"]=latency
+    return sid,name,metrics,error
+FleetMonitor.collect_one=_collect_one_latency
+'''
+mon_path.write_text(mon,encoding="utf-8")
+
+# Rebuild dashboard with TCP latency column.
+ui += r'''
+def _dashboard25(self):
+    w=QWidget();l=QVBoxLayout(w);grid=QGridLayout();l.addLayout(grid);self.kpi={}
+    for i,(k,t) in enumerate([("all","资产总数"),("online","在线"),("offline","离线"),("alerts","告警")]):
+        f,fl=card(t);v=QLabel("0");v.setStyleSheet("font-size:30px;color:#62d7c6;border:0");fl.addWidget(v);self.kpi[k]=v;grid.addWidget(f,0,i)
+    f,fl=card("服务器资源概况","Hybrid 混合采集 · TCP 延迟检测 · 本地历史数据")
+    self.overview=QTableWidget(0,8);self.overview.setHorizontalHeaderLabels(["服务器","状态","CPU %","内存 %","磁盘 %","Load 1m","TCP延迟 ms","采集方式"])
+    self.overview.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);fl.addWidget(self.overview);l.addWidget(f)
+    row=QHBoxLayout();row.addWidget(mkbtn("立即刷新",self.collect_metrics));row.addWidget(mkbtn("管理服务器",lambda:self.show_page("服务器资产")));row.addStretch();l.addLayout(row);return w
+
+def _refresh_dashboard25(self):
+    if not hasattr(self,"overview"):return
+    ss=self.servers();self.kpi["all"].setText(str(len(ss)));self.overview.setRowCount(len(ss));online=alerts=0
+    for i,s in enumerate(ss):
+        m=self._latest_metrics.get(s["id"])
+        if m is None:
+            old=self.db.metric_history(s["id"],1);m=old[0] if old else None
+        if m:
+            online+=1;cpu=m.get("cpu");mem=m.get("memory");disk=m.get("disk");lat=m.get("latency_ms")
+            if (cpu is not None and cpu>int(self.settings_store.value("cpu_alert",85))) or (mem is not None and mem>int(self.settings_store.value("memory_alert",90))) or (disk is not None and disk>int(self.settings_store.value("disk_alert",85))) or (lat is not None and lat>int(self.settings_store.value("latency_warning_ms",200))):alerts+=1
+            lat_text="不可测" if lat is None else f"{lat:.1f}"+(" 偏高" if lat>int(self.settings_store.value("latency_warning_ms",200)) else "")
+            vals=[s["name"],"在线",f"{cpu:.1f}" if cpu is not None else "—",f"{mem:.1f}" if mem is not None else "—",f"{disk:.1f}" if disk is not None else "—",str(m.get("load1","—")),lat_text,m.get("source","—")]
+        else:vals=[s["name"],"等待采集","—","—","—","—","—","—"]
+        for j,v in enumerate(vals):self.overview.setItem(i,j,QTableWidgetItem(str(v)))
+    self.kpi["online"].setText(str(online));self.kpi["offline"].setText(str(len(ss)-online));self.kpi["alerts"].setText(str(alerts))
+
+def _monitor_page25(self):
+    w=QWidget();l=QVBoxLayout(w);bar=QHBoxLayout()
+    self.monitor_server=QComboBox();bar.addWidget(QLabel("服务器"));bar.addWidget(self.monitor_server,2)
+    self.chart_metric=QComboBox()
+    for label,key in [("CPU 使用率","cpu"),("内存使用率","memory"),("磁盘使用率","disk"),("Load 1m","load1"),("TCP 延迟","latency_ms")]:self.chart_metric.addItem(label,key)
+    bar.addWidget(QLabel("指标"));bar.addWidget(self.chart_metric,1)
+    self.chart_range=QComboBox()
+    for label,sec in [("1 小时",3600),("6 小时",21600),("24 小时",86400),("7 天",604800),("30 天",2592000)]:self.chart_range.addItem(label,sec)
+    bar.addWidget(QLabel("范围"));bar.addWidget(self.chart_range,1)
+    bar.addWidget(mkbtn("刷新采集",self.collect_metrics));bar.addWidget(mkbtn("刷新曲线",self.refresh_chart));l.addLayout(bar)
+    self.metric_table=QTableWidget(0,8);self.metric_table.setHorizontalHeaderLabels(["服务器","状态","CPU %","内存 %","磁盘 %","Load 1m","TCP延迟 ms","来源"]);self.metric_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);l.addWidget(self.metric_table)
+    self.metric_chart=MetricChart();l.addWidget(self.metric_chart,1)
+    self.metric_detail=QLabel("曲线数据保存在本机 SQLite；保留期限可在「设置」中调整。");l.addWidget(self.metric_detail)
+    self.fill_combos()
+    self.monitor_server.currentIndexChanged.connect(self.refresh_chart);self.chart_metric.currentIndexChanged.connect(self.refresh_chart);self.chart_range.currentIndexChanged.connect(self.refresh_chart)
+    return w
+
+def _refresh_chart25(self):
+    if not hasattr(self,"metric_chart"):return
+    sid=self.monitor_server.currentData()
+    if sid is None:self.metric_chart.set_data([],"监控趋势");return
+    metric=self.chart_metric.currentData() or "cpu";seconds=int(self.chart_range.currentData() or 3600)
+    server=next((x for x in self.servers() if x["id"]==sid),None)
+    if not server:return
+    rows=self.history.query(sid,metric,time.time()-seconds)
+    labels={"cpu":"CPU 使用率 (%)","memory":"内存使用率 (%)","disk":"磁盘使用率 (%)","load1":"Load 1m","latency_ms":"TCP 延迟 (ms)"}
+    self.metric_chart.set_data(rows,f"{server['name']} · {labels.get(metric,metric)}")
+    self.metric_detail.setText(f"曲线点数：{len(rows)} · 本地数据库：{self.history.path}")
+
+MainWindow.dashboard=_dashboard25
+MainWindow.refresh_dashboard=_refresh_dashboard25
+MainWindow.monitor_page=_monitor_page25
+MainWindow.refresh_chart=_refresh_chart25
+
+_old_metrics_ready25=MainWindow.metrics_ready
+def _metrics_ready25(self,results):
+    _old_metrics_ready25(self,results)
+    if hasattr(self,"metric_table"):
+        self.metric_table.setColumnCount(8)
+        self.metric_table.setHorizontalHeaderLabels(["服务器","状态","CPU %","内存 %","磁盘 %","Load 1m","TCP延迟 ms","来源"])
+        for i,(sid,name,m,err) in enumerate(results):
+            if m:vals=[name,"在线",str(m.get("cpu","—")),str(m.get("memory","—")),str(m.get("disk","—")),str(m.get("load1","—")),str(m.get("latency_ms","不可测")),m.get("source","—")]
+            else:vals=[name,"离线","—","—","—","—","—",err or "连接失败"]
+            for j,v in enumerate(vals):self.metric_table.setItem(i,j,QTableWidgetItem(str(v)))
+    self.refresh_dashboard();self.refresh_chart()
+MainWindow.metrics_ready=_metrics_ready25
+'''
+
+# Full settings page: sampling cadence, retention, TCP timeout, alert thresholds, CSV export.
+ui += r'''
+def _settings25(self):
+    w=QWidget();outer=QVBoxLayout(w);f,fl=card("监控与数据设置","所有监控历史保存在本机，不上传云端。")
+    form=QFormLayout()
+    specs=[("cfg_interval","采集间隔（秒）",5,300,"monitor_interval_sec",15),
+           ("cfg_retention","历史保留期限（天）",1,3650,"retention_days",30),
+           ("cfg_latency_timeout","TCP探测超时（秒）",1,15,"latency_timeout_sec",3),
+           ("cfg_latency_warning","延迟告警阈值（ms）",1,10000,"latency_warning_ms",200),
+           ("cfg_cpu","CPU告警阈值（%）",1,100,"cpu_alert",85),
+           ("cfg_memory","内存告警阈值（%）",1,100,"memory_alert",90),
+           ("cfg_disk","磁盘告警阈值（%）",1,100,"disk_alert",85)]
+    for attr,label,lo,hi,key,default in specs:
+        box=QSpinBox();box.setRange(lo,hi);box.setValue(int(self.settings_store.value(key,default)));setattr(self,attr,box);form.addRow(label,box)
+    fl.addLayout(form);row=QHBoxLayout()
+    row.addWidget(mkbtn("保存设置",self.save_monitor_settings));row.addWidget(mkbtn("清理过期数据",self.purge_monitor_history))
+    row.addWidget(mkbtn("导出历史 CSV",self.export_monitor_history));row.addWidget(mkbtn("打开数据目录",self.open_monitor_data_folder));fl.addLayout(row)
+    outer.addWidget(f)
+    info,il=card("本地数据说明")
+    for text in ["数据库：metrics_history.db（SQLite），与 EXE 分开保存，升级程序不会覆盖历史数据。",
+                 "默认保留 30 天，可自由设置 1–3650 天；例如设置 30 天即可保留一个月的监控曲线。",
+                 "数据字段：CPU、内存、磁盘、Load 1m、TCP 延迟、采集来源和采集时间。",
+                 "延迟是连接服务器 SSH TCP 端口的耗时，不是 ICMP Ping；超时或端口不可达时显示“不可测”。",
+                 "建议定期导出 CSV 归档；清理过期记录不会删除保留期限内的数据。"]:
+        lab=QLabel("• "+text);lab.setWordWrap(True);lab.setStyleSheet("border:0;padding:6px");il.addWidget(lab)
+    outer.addWidget(info);outer.addStretch();return w
+
+def _save_settings25(self):
+    vals={"monitor_interval_sec":self.cfg_interval.value(),"retention_days":self.cfg_retention.value(),
+          "latency_timeout_sec":self.cfg_latency_timeout.value(),"latency_warning_ms":self.cfg_latency_warning.value(),
+          "cpu_alert":self.cfg_cpu.value(),"memory_alert":self.cfg_memory.value(),"disk_alert":self.cfg_disk.value()}
+    for k,v in vals.items():self.settings_store.setValue(k,v)
+    self.timer.setInterval(vals["monitor_interval_sec"]*1000)
+    deleted=self.history.purge(vals["retention_days"])
+    QMessageBox.information(self,"设置已保存",f"设置已保存，已清理 {deleted} 条过期记录。")
+    self.refresh_dashboard();self.refresh_chart()
+
+def _purge_history25(self):
+    days=int(self.settings_store.value("retention_days",30));n=self.history.purge(days)
+    QMessageBox.information(self,"清理完成",f"已清理 {n} 条超过 {days} 天的数据。");self.refresh_chart()
+
+def _export_history25(self):
+    path,_=QFileDialog.getSaveFileName(self,"导出监控历史",os.path.join(os.path.expanduser("~"),"OpsMaster_History.csv"),"CSV (*.csv)")
+    if not path:return
+    try:n=self.history.export_csv(path);QMessageBox.information(self,"导出成功",f"导出 {n} 条记录：\n{path}")
+    except Exception as e:QMessageBox.critical(self,"导出失败",str(e))
+
+def _open_history_dir25(self):QDesktopServices.openUrl(QUrl.fromLocalFile(self.history.directory))
+MainWindow.settings=_settings25
+MainWindow.save_monitor_settings=_save_settings25
+MainWindow.purge_monitor_history=_purge_history25
+MainWindow.export_monitor_history=_export_history25
+MainWindow.open_monitor_data_folder=_open_history_dir25
+
+# Remove stale history immediately on startup using the persisted retention policy.
+'''
+
+ui_path.write_text(ui,encoding="utf-8")
