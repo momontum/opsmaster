@@ -455,6 +455,8 @@ class MetricChart(QWidget):
         p.setPen(QColor("#91a8bf"));p.drawText(left,self.height()-9,pw,16,Qt.AlignLeft,datetime.datetime.fromtimestamp(t0).strftime("%m-%d %H:%M"))
         p.drawText(left,self.height()-9,pw,16,Qt.AlignRight,datetime.datetime.fromtimestamp(t1).strftime("%m-%d %H:%M"))
 
+'''
+
 # History store is deliberately separate from the existing asset database.
 if ui.count("self.db=Store();") != 1: raise SystemExit("2.5 store init anchor mismatch")
 ui=ui.replace("self.db=Store();","self.db=Store();self.history=MetricHistory();self.settings_store=QSettings('OpsMaster','OpsMaster');self._latest_metrics={};",1)
