@@ -620,3 +620,98 @@ MainWindow.open_monitor_data_folder=_open_history_dir25
 '''
 
 ui_path.write_text(ui,encoding="utf-8")
+
+
+# ===== OpsMaster 2.6: six-month retention and Docker log viewer/export =====
+ui_path = project / "opsmaster" / "ui.py"
+ui = ui_path.read_text(encoding="utf-8")
+# Six months (180 days) is the new default; keep a user-selected value if already configured.
+ui = ui.replace("self.settings_store.value('retention_days',30)", "self.settings_store.value('retention_days',180)")
+ui = ui.replace('("cfg_retention","历史保留期限（天）",1,3650,"retention_days",30)',
+                '("cfg_retention","历史保留期限（天）",1,3650,"retention_days",180)')
+ui = ui.replace('("30 天",2592000)', '("30 天",2592000),("半年（180天）",15552000)')
+# Extend monitor page with explicit export of the currently selected metric/time window.
+ui = ui.replace('bar.addWidget(mkbtn("刷新曲线",self.refresh_chart));l.addLayout(bar)',
+                'bar.addWidget(mkbtn("刷新曲线",self.refresh_chart));bar.addWidget(mkbtn("导出当前曲线 CSV",self.export_chart_csv));l.addLayout(bar)')
+ui += r'''
+
+# Export the currently selected server/metric/range as a portable CSV file.
+def _export_chart_csv26(self):
+    if not hasattr(self,"metric_chart"):return
+    sid=self.monitor_server.currentData()
+    if sid is None:
+        QMessageBox.warning(self,"导出失败","请先选择服务器");return
+    metric=self.chart_metric.currentData() or "cpu"
+    seconds=int(self.chart_range.currentData() or 3600)
+    server=next((x for x in self.servers() if x["id"]==sid),None)
+    if not server:return
+    rows=self.history.query(sid,metric,time.time()-seconds)
+    path,_=QFileDialog.getSaveFileName(self,"导出当前监控曲线",
+        os.path.join(os.path.expanduser("~"),f"OpsMaster_{server['name']}_{metric}.csv"),"CSV (*.csv)")
+    if not path:return
+    try:
+        with open(path,"w",newline="",encoding="utf-8-sig") as f:
+            writer=csv.writer(f);writer.writerow(["服务器","指标","采集时间","数值"])
+            for ts,value in rows:
+                writer.writerow([server["name"],metric,datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S"),value])
+        QMessageBox.information(self,"导出完成",f"已导出 {len(rows)} 个曲线点：\n{path}")
+    except Exception as exc:QMessageBox.critical(self,"导出失败",str(exc))
+MainWindow.export_chart_csv=_export_chart_csv26
+
+# Dedicated Docker log panel: select a container, tail a configurable number of lines,
+# refresh on demand, and save the visible output as UTF-8 text.
+_original_command_page26 = MainWindow.command_page
+def _command_page26(self,kind):
+    page=_original_command_page26(self,kind)
+    if kind!="docker":return page
+    layout=page.layout()
+    row=QHBoxLayout()
+    self.docker_log_container=QLineEdit()
+    self.docker_log_container.setPlaceholderText("输入容器 ID / 名称")
+    self.docker_log_lines=QSpinBox();self.docker_log_lines.setRange(10,20000);self.docker_log_lines.setValue(500)
+    self.docker_log_lines.setSuffix(" 行")
+    row.addWidget(QLabel("日志容器"));row.addWidget(self.docker_log_container,2)
+    row.addWidget(QLabel("读取行数"));row.addWidget(self.docker_log_lines)
+    row.addWidget(mkbtn("查看日志",self.load_docker_logs))
+    row.addWidget(mkbtn("导出日志",self.export_docker_logs))
+    layout.addLayout(row)
+    self.docker_log_output=QPlainTextEdit()
+    self.docker_log_output.setReadOnly(True)
+    self.docker_log_output.setPlaceholderText("选择服务器并输入容器 ID / 名称，点击“查看日志”。")
+    layout.addWidget(self.docker_log_output,2)
+    return page
+
+def _load_docker_logs26(self):
+    server=self.combo(self.docker_server)
+    container=self.docker_log_container.text().strip()
+    if not server:
+        QMessageBox.warning(self,"查看日志","请先选择服务器");return
+    if not container:
+        QMessageBox.warning(self,"查看日志","请输入容器 ID 或名称");return
+    # Validate as a Docker container identifier/name; reject shell metacharacters.
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",container):
+        QMessageBox.warning(self,"参数错误","容器 ID / 名称仅允许字母、数字、点、下划线和短横线");return
+    count=self.docker_log_lines.value()
+    cmd=f"docker logs --timestamps --tail {count} {shlex.quote(container)} 2>&1"
+    self.docker_log_output.setPlainText("正在读取容器日志…")
+    self.task(server,cmd,lambda r,e:self.docker_log_output.setPlainText(e if e else r["output"]),90)
+
+def _export_docker_logs26(self):
+    if not hasattr(self,"docker_log_output"):return
+    content=self.docker_log_output.toPlainText()
+    if not content.strip():
+        QMessageBox.information(self,"导出日志","当前没有可导出的日志内容");return
+    name=(self.docker_log_container.text().strip() or "container").replace(" ","_")
+    path,_=QFileDialog.getSaveFileName(self,"导出 Docker 日志",
+        os.path.join(os.path.expanduser("~"),f"docker_{name}_logs.txt"),"文本文件 (*.txt);;日志文件 (*.log);;所有文件 (*)")
+    if not path:return
+    try:
+        with open(path,"w",encoding="utf-8-sig",newline="") as f:f.write(content)
+        QMessageBox.information(self,"导出完成",f"日志已导出：\n{path}")
+    except Exception as exc:QMessageBox.critical(self,"导出失败",str(exc))
+
+MainWindow.command_page=_command_page26
+MainWindow.load_docker_logs=_load_docker_logs26
+MainWindow.export_docker_logs=_export_docker_logs26
+'''
+ui_path.write_text(ui,encoding="utf-8")
