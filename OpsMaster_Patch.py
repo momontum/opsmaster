@@ -717,3 +717,82 @@ MainWindow.export_docker_logs=_export_docker_logs26
 ui_path.write_text(ui,encoding="utf-8")
 
 # OpsMaster 2.7 full report feature is appended below.
+
+# Full-fleet report: all stored samples to CSV and per-server/per-metric trend pages to PDF.
+ui_path = project / "opsmaster" / "ui.py"
+ui = ui_path.read_text(encoding="utf-8")
+ui = ui.replace("from PySide6.QtGui import QPainter,QPen,QColor,QFont,QDesktopServices","from PySide6.QtGui import QPainter,QPen,QColor,QFont,QDesktopServices,QPdfWriter",1)
+a = 'row.addWidget(mkbtn("导出历史 CSV",self.export_monitor_history));row.addWidget(mkbtn("打开数据目录",self.open_monitor_data_folder));fl.addLayout(row)'
+b = 'row.addWidget(mkbtn("导出历史 CSV",self.export_monitor_history));row.addWidget(mkbtn("生成完整报告（PDF+CSV）",self.export_full_monitor_report));row.addWidget(mkbtn("打开数据目录",self.open_monitor_data_folder));fl.addLayout(row)'
+if ui.count(a)!=1: raise SystemExit("report button anchor mismatch")
+ui=ui.replace(a,b,1)
+ui += r'''
+def _export_full_monitor_report27(self):
+    folder=QFileDialog.getExistingDirectory(self,"选择报告目录",os.path.expanduser("~"))
+    if not folder:return
+    stamp=datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    pdfpath=os.path.join(folder,"OpsMaster_Report_"+stamp+".pdf")
+    csvpath=os.path.join(folder,"OpsMaster_AllMetrics_"+stamp+".csv")
+    metrics=[("CPU","cpu","%"),("Memory","memory","%"),("Disk","disk","%"),("Load1","load1",""),("TCP latency","latency_ms","ms")]
+    names={int(s["id"]):s.get("name",str(s["id"])) for s in self.servers()}
+    painter=None
+    try:
+        with sqlite3.connect(self.history.path,timeout=60) as c:
+            c.row_factory=sqlite3.Row
+            rows=c.execute("SELECT server_id,ts,cpu,memory,disk,load1,latency_ms,source FROM metrics ORDER BY ts").fetchall()
+        if not rows:
+            QMessageBox.information(self,"报告","暂无历史监控数据");return
+        with open(csvpath,"w",newline="",encoding="utf-8-sig") as f:
+            w=csv.writer(f);w.writerow(["ServerID","Server","Timestamp","CPU%","Memory%","Disk%","Load1","TCP_ms","Source"])
+            for r in rows:
+                sid=int(r["server_id"])
+                w.writerow([sid,names.get(sid,str(sid)),datetime.datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M:%S"),r["cpu"],r["memory"],r["disk"],r["load1"],r["latency_ms"],r["source"]])
+        groups={}
+        for r in rows:groups.setdefault(int(r["server_id"]),[]).append(r)
+        pdf=QPdfWriter(pdfpath);pdf.setResolution(96);painter=QPainter()
+        if not painter.begin(pdf):raise RuntimeError("PDF 初始化失败")
+        W,H=pdf.width(),pdf.height();L=55
+        def txt(x,y,s,size=9):
+            painter.setFont(QFont("Microsoft YaHei UI",size));painter.setPen(QColor("#172536"));painter.drawText(int(x),int(y),str(s))
+        def header(s,sub=""):
+            painter.fillRect(0,0,W,H,QColor("white"));txt(L,48,s,17);txt(L,72,sub,8)
+            painter.setPen(QPen(QColor("#bdc9d4"),1));painter.drawLine(L,88,W-L,88)
+        start=datetime.datetime.fromtimestamp(rows[0]["ts"]).strftime("%F %T")
+        end=datetime.datetime.fromtimestamp(rows[-1]["ts"]).strftime("%F %T")
+        header("OpsMaster Full Monitoring Report",f"Generated {datetime.datetime.now():%F %T} | Data {start} to {end}")
+        txt(L,125,f"Servers: {len(groups)} | Complete records: {len(rows)} | CPU, memory, disk, Load1, TCP latency")
+        txt(L,165,"Statistics by server and metric",13);y=195
+        for sid,items in sorted(groups.items()):
+            for title,key,unit in metrics:
+                v=[float(r[key]) for r in items if r[key] is not None]
+                if not v:continue
+                if y>H-55:pdf.newPage();header("Statistics (continued)");y=120
+                txt(L,y,f"{names.get(sid,str(sid))} / {title}: n={len(v)}, avg={sum(v)/len(v):.2f}{unit}, min={min(v):.2f}{unit}, max={max(v):.2f}{unit}",8);y+=19
+        for sid,items in sorted(groups.items()):
+            for title,key,unit in metrics:
+                pts=[(float(r["ts"]),float(r[key])) for r in items if r[key] is not None]
+                if not pts:continue
+                pdf.newPage();header(f"{names.get(sid,str(sid))} - {title}",f"{len(pts)} samples")
+                vals=[v for _,v in pts];lo=min(vals);hi=max(vals)
+                if hi<=lo:hi=lo+1
+                lo-=(hi-lo)*.08;hi+=(hi-lo)*.08
+                gx=L+55;gy=130;gw=W-2*L-75;gh=H-255
+                for i in range(5):
+                    yy=gy+int(gh*i/4);painter.setPen(QPen(QColor("#dce4ec"),1));painter.drawLine(gx,yy,gx+gw,yy);txt(L,yy+4,f"{hi-(hi-lo)*i/4:.2f}{unit}",7)
+                t0=pts[0][0];t1=pts[-1][0] if pts[-1][0]>t0 else t0+1
+                painter.setPen(QPen(QColor("#168b83"),2));prev=None
+                for ts,v in pts:
+                    cur=(int(gx+(ts-t0)/(t1-t0)*gw),int(gy+(hi-v)/(hi-lo)*gh))
+                    if prev:painter.drawLine(prev[0],prev[1],cur[0],cur[1])
+                    prev=cur
+                txt(L,H-65,f"Average {sum(vals)/len(vals):.2f}{unit} | Min {min(vals):.2f}{unit} | Max {max(vals):.2f}{unit} | Points {len(pts)}",9)
+        painter.end();painter=None
+        QMessageBox.information(self,"报告完成",f"PDF: {pdfpath}\n\nCSV: {csvpath}\n\n{len(rows)} records from {len(groups)} servers.")
+    except Exception as e:
+        if painter:
+            try:painter.end()
+            except Exception:pass
+        QMessageBox.critical(self,"导出失败",str(e))
+MainWindow.export_full_monitor_report=_export_full_monitor_report27
+'''
+ui_path.write_text(ui,encoding="utf-8")
