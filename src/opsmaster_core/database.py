@@ -85,6 +85,16 @@ _MIGRATIONS: dict[int, str] = {
 }
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """Connection context manager that also closes its handle on exit."""
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 class Database:
     """Versioned SQLite store with foreign keys and safe incremental migrations."""
 
@@ -95,7 +105,9 @@ class Database:
         self._initialize()
 
     def connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=self.timeout)
+        conn = sqlite3.connect(
+            self.path, timeout=self.timeout, factory=_ClosingConnection
+        )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=10000")
