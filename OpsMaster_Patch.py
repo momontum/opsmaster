@@ -715,3 +715,5 @@ MainWindow.load_docker_logs=_load_docker_logs26
 MainWindow.export_docker_logs=_export_docker_logs26
 '''
 ui_path.write_text(ui,encoding="utf-8")
+
+# OpsMaster 2.7 full report feature is appended below.
