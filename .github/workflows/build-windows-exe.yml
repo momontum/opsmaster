@@ -62,13 +62,15 @@ jobs:
           Set-Location $env:PROJECT_DIR
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install "pyinstaller>=6.10,<7"
+          pip install "pyinstaller>=6.10,<7" pillow cairosvg
 
       - name: Build single-file EXE
         shell: pwsh
         run: |
           Set-Location $env:PROJECT_DIR
-          pyinstaller --noconfirm --clean --onefile --windowed --name OpsMaster --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
+          python -c "import cairosvg; cairosvg.svg2png(url='../../assets/opsmaster_icon.svg',write_to='opsmaster_icon.png',output_width=256,output_height=256)"
+          python -c "from PIL import Image; Image.open('opsmaster_icon.png').save('opsmaster.ico',format='ICO',sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+          pyinstaller --noconfirm --clean --onefile --windowed --icon opsmaster.ico --name OpsMaster --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
