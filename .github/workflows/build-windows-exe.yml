@@ -99,9 +99,12 @@ jobs:
           $dist = Join-Path $env:PROJECT_DIR "dist"
           $builtExe = Join-Path $dist "OpsMaster_v2.8.exe"
           if (!(Test-Path $builtExe)) { throw "Built EXE missing: $builtExe" }
-          Copy-Item $builtExe (Join-Path $dist $exeName) -Force
+          $versionedExe = Join-Path $dist $exeName
+          if ([IO.Path]::GetFullPath($builtExe) -ne [IO.Path]::GetFullPath($versionedExe)) {
+            Copy-Item $builtExe $versionedExe -Force
+          }
           $zipName = "OpsMaster_$($version)_Windows_x64.zip"
-          Compress-Archive -Path (Join-Path $dist $exeName) -DestinationPath (Join-Path $dist $zipName) -Force
+          Compress-Archive -Path $versionedExe -DestinationPath (Join-Path $dist $zipName) -Force
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "EXE_PATH=$dist/$exeName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "ZIP_PATH=$dist/$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
