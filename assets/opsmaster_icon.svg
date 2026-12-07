@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+ <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#07152f"/><stop offset="1" stop-color="#102d61"/></linearGradient>
+ <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7af5ec"/><stop offset=".55" stop-color="#19c8f5"/><stop offset="1" stop-color="#1675ef"/></linearGradient>
+ <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f4fbff"/><stop offset="1" stop-color="#8ba9c9"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect x="12" y="12" width="488" height="488" rx="100" fill="url(#bg)" stroke="#147de5" stroke-width="8"/>
+<path d="M50 375C4 300 48 120 170 76c97-35 225-8 290 51" fill="none" stroke="url(#cyan)" stroke-width="13" stroke-linecap="round" opacity=".9"/>
+<path d="M60 430c75 65 190 65 290 17 48-23 84-56 112-93" fill="none" stroke="#12c9ed" stroke-width="10" stroke-linecap="round" opacity=".85"/>
+<!-- server stack -->
+<g stroke="#8eb9e7" stroke-width="7" stroke-linejoin="round">
+ <rect x="65" y="112" width="215" height="82" rx="18" fill="#18365f"/>
+ <rect x="65" y="207" width="215" height="82" rx="18" fill="#18365f"/>
+ <rect x="65" y="302" width="215" height="82" rx="18" fill="#18365f"/>
+</g>
+<g fill="url(#cyan)" filter="url(#glow)">
+ <circle cx="101" cy="153" r="10"/><circle cx="133" cy="153" r="10"/><rect x="171" y="143" width="78" height="12" rx="6"/>
+ <circle cx="101" cy="248" r="10"/><circle cx="133" cy="248" r="10"/><rect x="171" y="238" width="78" height="12" rx="6"/>
+ <circle cx="101" cy="343" r="10"/><circle cx="133" cy="343" r="10"/><rect x="171" y="333" width="78" height="12" rx="6"/>
+</g>
+<!-- dashboard monitor -->
+<path d="M250 181h198a23 23 0 0 1 23 23v192a23 23 0 0 1-23 23H250a23 23 0 0 1-23-23V204a23 23 0 0 1 23-23z" fill="#102747" stroke="url(#metal)" stroke-width="9"/>
+<path d="M259 350l38-1 25-52 28 93 34-130 27 66 37-3" fill="none" stroke="url(#cyan)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+<g fill="#21d7f2"><rect x="300" y="377" width="18" height="8" rx="4"/><rect x="328" y="377" width="18" height="8" rx="4"/><rect x="356" y="377" width="18" height="8" rx="4"/></g>
+<!-- gear and crossed tools -->
+<g transform="translate(170 365)">
+ <circle r="88" fill="#0b2346" stroke="url(#metal)" stroke-width="22"/>
+ <circle r="58" fill="none" stroke="#5edfea" stroke-width="5" opacity=".7"/>
+ <path d="M-11-43a34 34 0 0 0 41 42L65 35a13 13 0 0 1-18 18L12 18A34 34 0 0 0-31-24l22 22 16-16z" fill="url(#metal)" transform="rotate(-35)"/>
+ <path d="M-48 43l87-87 16 16-87 87z" fill="url(#metal)" stroke="#d8f8ff" stroke-width="4"/>
+ <circle cx="45" cy="-45" r="8" fill="#0b2346"/>
+</g>
+</svg>
