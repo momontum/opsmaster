@@ -796,3 +796,55 @@ def _export_full_monitor_report27(self):
 MainWindow.export_full_monitor_report=_export_full_monitor_report27
 '''
 ui_path.write_text(ui,encoding="utf-8")
+
+
+# SFTP upload progress support
+source = source.replace(
+    'if f:self.with_sftp(lambda sf:sf.put(f,posixpath.join(self.remote_path.text().rstrip("/") or "/",os.path.basename(f))));self.sftp_list()',
+    'if f:self.upload_sftp_with_progress(f)',
+    1
+)
+if "upload_sftp_with_progress" not in source:
+    raise SystemExit("SFTP upload handler anchor mismatch")
+source = source.replace(
+    "from PySide6.QtCore import",
+    "from PySide6.QtCore import QObject,Signal,",
+    1
+)
+source += r'''
+class _SFTPUploadProgressBridge(QObject):
+    progress=Signal(int,int)
+
+def _opsmaster_upload_sftp_with_progress(self, local_file):
+    remote=posixpath.join(self.remote_path.text().rstrip("/") or "/",os.path.basename(local_file))
+    total=os.path.getsize(local_file)
+    dlg=QProgressDialog("正在上传文件…","取消",0,100,self)
+    dlg.setWindowTitle("SFTP 文件上传")
+    dlg.setWindowModality(Qt.WindowModal)
+    dlg.setMinimumDuration(0)
+    dlg.setValue(0)
+    bridge=_SFTPUploadProgressBridge(self)
+    self._sftp_upload_bridge=bridge
+    self._sftp_upload_dialog=dlg
+    def update_progress(sent, size):
+        size=max(int(size or total or 1),1)
+        sent=max(0,min(int(sent),size))
+        percent=int(sent*100/size)
+        bridge.progress.emit(percent,sent)
+    def update_ui(percent,sent):
+        mb=1024*1024
+        dlg.setLabelText(
+            f"文件：{os.path.basename(local_file)}\n"
+            f"已上传：{sent/mb:.2f} MB / {total/mb:.2f} MB\n"
+            f"进度：{percent}%"
+        )
+        dlg.setValue(percent)
+    bridge.progress.connect(update_ui)
+    # Paramiko invokes callback as bytes are transferred; with_sftp retains the
+    # existing worker/error handling used by the rest of the application.
+    def transfer(sf):
+        sf.put(local_file,remote,callback=update_progress)
+    self.with_sftp(transfer)
+    self.sftp_list()
+MainWindow.upload_sftp_with_progress=_opsmaster_upload_sftp_with_progress
+'''
