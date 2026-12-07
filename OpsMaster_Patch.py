@@ -848,3 +848,6 @@ def _opsmaster_upload_sftp_with_progress(self, local_file):
     self.sftp_list()
 MainWindow.upload_sftp_with_progress=_opsmaster_upload_sftp_with_progress
 '''
+
+# Ensure the progress dialog widget is imported in the generated UI module.
+source = source.replace("from PySide6.QtWidgets import", "from PySide6.QtWidgets import QProgressDialog,", 1)
