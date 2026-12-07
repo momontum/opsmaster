@@ -1,0 +1,35 @@
+name: OpsMaster v2.9 core tests
+
+on:
+  push:
+    branches: ["v2.9-dev"]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - ".github/workflows/test-v29-core.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "src/**"
+      - "tests/**"
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+      - name: Compile source
+        shell: pwsh
+        run: python -m compileall -q src tests
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "src"
+          python -m unittest discover -s tests -v
