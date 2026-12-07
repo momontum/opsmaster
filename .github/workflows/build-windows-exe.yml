@@ -9,7 +9,7 @@ on:
       - ".github/workflows/build-windows-exe.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -78,9 +78,43 @@ jobs:
           if (Test-Path "OpsMaster.spec") { Remove-Item "OpsMaster.spec" -Force }
           pyinstaller --noconfirm --clean --onefile --windowed --icon opsmaster.ico --name OpsMaster_v2.8 --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
 
-      - name: Upload EXE artifact
+      - name: Read version and package release files
+        id: release
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw "$env:GITHUB_WORKSPACE/VERSION").Trim()
+          if ($version -notmatch '^v[0-9]+\.[0-9]+(\.[0-9]+)?$') { throw "Invalid VERSION: $version" }
+          $exeName = "OpsMaster_$version.exe"
+          $dist = Join-Path $env:PROJECT_DIR "dist"
+          $builtExe = Join-Path $dist "OpsMaster_v2.8.exe"
+          if (!(Test-Path $builtExe)) { throw "Built EXE missing: $builtExe" }
+          Copy-Item $builtExe (Join-Path $dist $exeName) -Force
+          $zipName = "OpsMaster_$($version)_Windows_x64.zip"
+          Compress-Archive -Path (Join-Path $dist $exeName) -DestinationPath (Join-Path $dist $zipName) -Force
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "EXE_PATH=$dist/$exeName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "ZIP_PATH=$dist/$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.release.outputs.VERSION }}"
+          $exe = "${{ steps.release.outputs.EXE_PATH }}"
+          $zip = "${{ steps.release.outputs.ZIP_PATH }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe $zip --clobber
+          } else {
+            gh release create $tag $exe $zip --title "OpsMaster $tag" --generate-notes
+          }
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OpsMaster-v2.8-Windows-x64
-          path: ${{ env.PROJECT_DIR }}/dist/OpsMaster_v2.8.exe
+          name: OpsMaster-${{ steps.release.outputs.VERSION }}-Windows-x64
+          path: |
+            ${{ steps.release.outputs.EXE_PATH }}
+            ${{ steps.release.outputs.ZIP_PATH }}
           if-no-files-found: error
