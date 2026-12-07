@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,11 +19,14 @@ def backup_database(source: str | Path, destination: str | Path) -> Path:
     if dst.exists():
         raise FileExistsError(dst)
     try:
-        with sqlite3.connect(src) as source_conn, sqlite3.connect(dst) as target_conn:
-            source_conn.backup(target_conn)
-            result = target_conn.execute("PRAGMA integrity_check").fetchone()[0]
-            if result != "ok":
-                raise RuntimeError(f"Backup integrity check failed: {result}")
+        with closing(sqlite3.connect(src)) as source_conn, closing(
+            sqlite3.connect(dst)
+        ) as target_conn:
+            with source_conn, target_conn:
+                source_conn.backup(target_conn)
+                result = target_conn.execute("PRAGMA integrity_check").fetchone()[0]
+                if result != "ok":
+                    raise RuntimeError(f"Backup integrity check failed: {result}")
     except Exception:
         dst.unlink(missing_ok=True)
         raise
@@ -39,20 +43,26 @@ def restore_database(backup: str | Path, destination: str | Path) -> Path:
         raise ValueError("Restore source and destination must differ")
     if dst.exists():
         raise FileExistsError(dst)
-    with sqlite3.connect(src) as source_conn:
-        check = source_conn.execute("PRAGMA integrity_check").fetchone()[0]
-        if check != "ok":
-            raise RuntimeError(f"Backup is not valid: {check}")
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with sqlite3.connect(dst) as target_conn:
-                source_conn.backup(target_conn)
-                restored = target_conn.execute("PRAGMA integrity_check").fetchone()[0]
-                if restored != "ok":
-                    raise RuntimeError(f"Restored database is not valid: {restored}")
-        except Exception:
-            dst.unlink(missing_ok=True)
-            raise
+    with closing(sqlite3.connect(src)) as source_conn:
+        with source_conn:
+            check = source_conn.execute("PRAGMA integrity_check").fetchone()[0]
+            if check != "ok":
+                raise RuntimeError(f"Backup is not valid: {check}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with closing(sqlite3.connect(dst)) as target_conn:
+                    with target_conn:
+                        source_conn.backup(target_conn)
+                        restored = target_conn.execute(
+                            "PRAGMA integrity_check"
+                        ).fetchone()[0]
+                        if restored != "ok":
+                            raise RuntimeError(
+                                f"Restored database is not valid: {restored}"
+                            )
+            except Exception:
+                dst.unlink(missing_ok=True)
+                raise
     return dst
 
 
