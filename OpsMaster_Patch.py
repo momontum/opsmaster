@@ -818,7 +818,7 @@ class _SFTPUploadProgressBridge(QObject):
 def _opsmaster_upload_sftp_with_progress(self, local_file):
     remote=posixpath.join(self.remote_path.text().rstrip("/") or "/",os.path.basename(local_file))
     total=os.path.getsize(local_file)
-    dlg=QProgressDialog("正在上传文件…","取消",0,100,self)
+    dlg=QProgressDialog("正在上传文件…","",0,100,self)
     dlg.setWindowTitle("SFTP 文件上传")
     dlg.setWindowModality(Qt.WindowModal)
     dlg.setMinimumDuration(0)
