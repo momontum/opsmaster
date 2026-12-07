@@ -67,14 +67,20 @@ jobs:
       - name: Build single-file EXE
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           Set-Location $env:PROJECT_DIR
-          python -c "import cairosvg; cairosvg.svg2png(url='../../assets/opsmaster_icon.svg',write_to='opsmaster_icon.png',output_width=256,output_height=256)"
-          python -c "from PIL import Image; Image.open('opsmaster_icon.png').save('opsmaster.ico',format='ICO',sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
-          pyinstaller --noconfirm --clean --onefile --windowed --icon opsmaster.ico --name OpsMaster --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
+          $iconSvg = Join-Path $env:GITHUB_WORKSPACE "assets/opsmaster_icon.svg"
+          if (!(Test-Path $iconSvg)) { throw "Icon SVG not found: $iconSvg" }
+          python -c "import cairosvg; cairosvg.svg2png(url=r'$iconSvg',write_to='opsmaster_icon.png',output_width=256,output_height=256)"
+          if (!(Test-Path "opsmaster_icon.png")) { throw "Icon PNG generation failed." }
+          python -c "from PIL import Image; im=Image.open('opsmaster_icon.png').convert('RGBA'); im.save('opsmaster.ico',format='ICO',sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+          if (!(Test-Path "opsmaster.ico")) { throw "Icon ICO generation failed." }
+          if (Test-Path "OpsMaster.spec") { Remove-Item "OpsMaster.spec" -Force }
+          pyinstaller --noconfirm --clean --onefile --windowed --icon opsmaster.ico --name OpsMaster_v2.8 --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OpsMaster-Windows-x64
-          path: ${{ env.PROJECT_DIR }}/dist/OpsMaster.exe
+          name: OpsMaster-v2.8-Windows-x64
+          path: ${{ env.PROJECT_DIR }}/dist/OpsMaster_v2.8.exe
           if-no-files-found: error
