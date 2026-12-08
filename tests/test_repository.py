@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from opsmaster_core.database import Database
+from opsmaster_core.repository import ServerRepository
+
+
+class ServerRepositoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.temp.name) / "opsmaster.sqlite3")
+        self.repo = ServerRepository(self.db)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_group_and_server_crud(self) -> None:
+        group_id = self.repo.create_group(" Production ", description="核心业务")
+        server_id = self.repo.add_server(
+            name=" app-01 ", host="10.0.0.10", username="ops",
+            group_id=group_id, port="2222", credential_ref="opsmaster:test",
+        )
+        server = self.repo.get_server(server_id)
+        self.assertEqual(server["name"], "app-01")
+        self.assertEqual(server["port"], 2222)
+        self.assertEqual(server["credential_ref"], "opsmaster:test")
+        self.assertEqual(len(self.repo.list_servers(group_id=group_id)), 1)
+
+        self.repo.update_server(server_id, name="app-primary", monitor_enabled=False)
+        updated = self.repo.get_server(server_id)
+        self.assertEqual(updated["name"], "app-primary")
+        self.assertEqual(updated["monitor_enabled"], 0)
+        self.assertEqual(self.repo.list_servers(monitor_enabled=True), [])
+
+        self.repo.delete_server(server_id)
+        self.assertIsNone(self.repo.get_server(server_id))
+
+    def test_tags_are_deduplicated_and_replaceable(self) -> None:
+        server_id = self.repo.add_server(name="db-01", host="10.0.0.11", username="dbadmin")
+        self.repo.set_tags(server_id, ["database", " production ", "database", ""])
+        self.assertEqual(self.repo.get_tags(server_id), ["database", "production"])
+        self.repo.set_tags(server_id, ["staging"])
+        self.assertEqual(self.repo.get_tags(server_id), ["staging"])
+
+    def test_invalid_input_and_unknown_fields_are_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            self.repo.add_server(name="bad", host="10.0.0.12", username="ops", port=70000)
+        with self.assertRaises(ValueError):
+            self.repo.add_server(name="bad", host="10.0.0.12", username="ops", password="secret")
+        with self.assertRaises(ValueError):
+            self.repo.add_server(name=" ", host="10.0.0.12", username="ops")
+        with self.assertRaises(ValueError):
+            self.repo.create_group(" ")
+
+    def test_duplicate_server_and_missing_group_are_database_errors(self) -> None:
+        self.repo.add_server(name="one", host="10.0.0.13", username="ops")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.repo.add_server(name="two", host="10.0.0.13", username="ops")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.repo.add_server(
+                name="orphan", host="10.0.0.14", username="ops", group_id=99999
+            )
+
+    def test_missing_records_raise_key_error_for_mutations(self) -> None:
+        with self.assertRaises(KeyError):
+            self.repo.update_server(999, name="missing")
+        with self.assertRaises(KeyError):
+            self.repo.delete_server(999)
+        with self.assertRaises(KeyError):
+            self.repo.set_tags(999, ["test"])
+
+
+if __name__ == "__main__":
+    unittest.main()
