@@ -56,6 +56,26 @@ class ServerRepositoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.repo.create_group(" ")
 
+    def test_monitor_enabled_normalizes_string_booleans(self) -> None:
+        server_id = self.repo.add_server(
+            name="monitored", host="10.0.0.15", username="ops",
+            monitor_enabled="false",
+        )
+        self.assertEqual(self.repo.get_server(server_id)["monitor_enabled"], 0)
+
+        self.repo.update_server(server_id, monitor_enabled="YES")
+        self.assertEqual(self.repo.get_server(server_id)["monitor_enabled"], 1)
+
+        self.repo.update_server(server_id, monitor_enabled="0")
+        self.assertEqual(self.repo.get_server(server_id)["monitor_enabled"], 0)
+
+    def test_monitor_enabled_rejects_ambiguous_values(self) -> None:
+        with self.assertRaises(ValueError):
+            self.repo.add_server(
+                name="invalid-monitor", host="10.0.0.16", username="ops",
+                monitor_enabled="sometimes",
+            )
+
     def test_duplicate_server_and_missing_group_are_database_errors(self) -> None:
         self.repo.add_server(name="one", host="10.0.0.13", username="ops")
         with self.assertRaises(sqlite3.IntegrityError):
