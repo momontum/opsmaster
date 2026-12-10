@@ -24,6 +24,21 @@ class ServerRepository:
         self.database = database
 
     @staticmethod
+    def _as_bool(value: Any, *, field: str) -> int:
+        """Normalize common boolean representations without Python truthiness traps."""
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, int) and value in (0, 1):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"1", "true", "yes", "on"}:
+                return 1
+            if normalized in {"0", "false", "no", "off"}:
+                return 0
+        raise ValueError(f"{field} must be a boolean value")
+
+    @staticmethod
     def _server_values(values: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
         unknown = set(values) - _SERVER_FIELDS
         if unknown:
@@ -48,7 +63,9 @@ class ServerRepository:
             if not 1 <= data["port"] <= 65535:
                 raise ValueError("port must be between 1 and 65535")
         if "monitor_enabled" in data:
-            data["monitor_enabled"] = int(bool(data["monitor_enabled"]))
+            data["monitor_enabled"] = ServerRepository._as_bool(
+                data["monitor_enabled"], field="monitor_enabled"
+            )
         if "group_id" in data and data["group_id"] is not None:
             data["group_id"] = int(data["group_id"])
         return data
