@@ -129,7 +129,6 @@ class ServerRepository:
             ).fetchall()
             return [dict(row) for row in rows]
 
-
     def search_servers(self, query: str, *, group_id: int | None = None,
                        monitor_enabled: bool | None = None) -> list[dict[str, Any]]:
         """Search server name, host, or username; filters compose with the query."""
@@ -137,12 +136,14 @@ class ServerRepository:
         clauses: list[str] = []
         params: list[Any] = []
         if query:
-            # Escape SQL LIKE metacharacters so user input is treated literally.
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            # Use a single-character SQL escape marker. Backslash is not an
+            # escape character in SQLite string literals, so ESCAPE '\\'
+            # accidentally supplies two characters and raises OperationalError.
+            escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
             pattern = f"%{escaped}%"
-            clauses.append("(name LIKE ? ESCAPE '\\\\' COLLATE NOCASE "
-                           "OR host LIKE ? ESCAPE '\\\\' COLLATE NOCASE "
-                           "OR username LIKE ? ESCAPE '\\\\' COLLATE NOCASE)")
+            clauses.append("(name LIKE ? ESCAPE '!' COLLATE NOCASE "
+                           "OR host LIKE ? ESCAPE '!' COLLATE NOCASE "
+                           "OR username LIKE ? ESCAPE '!' COLLATE NOCASE)")
             params.extend([pattern, pattern, pattern])
         if group_id is not None:
             clauses.append("group_id=?")
