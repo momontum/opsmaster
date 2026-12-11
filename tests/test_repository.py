@@ -85,6 +85,26 @@ class ServerRepositoryTests(unittest.TestCase):
                 name="orphan", host="10.0.0.14", username="ops", group_id=99999
             )
 
+
+    def test_search_servers_matches_name_host_and_username(self) -> None:
+        prod = self.repo.create_group("production")
+        self.repo.add_server(name="api-prod", host="10.20.0.1", username="deploy",
+                             group_id=prod, monitor_enabled=True)
+        self.repo.add_server(name="db-stage", host="10.20.0.2", username="database",
+                             monitor_enabled=False)
+        self.assertEqual([x["name"] for x in self.repo.search_servers("API")], ["api-prod"])
+        self.assertEqual([x["name"] for x in self.repo.search_servers("10.20")],
+                         ["api-prod", "db-stage"])
+        self.assertEqual([x["name"] for x in self.repo.search_servers("database")],
+                         ["db-stage"])
+        self.assertEqual([x["name"] for x in self.repo.search_servers(
+            "10.20", group_id=prod, monitor_enabled=True)], ["api-prod"])
+
+    def test_search_servers_escapes_like_wildcards(self) -> None:
+        self.repo.add_server(name="node_1", host="10.0.0.21", username="ops")
+        self.repo.add_server(name="nodeX1", host="10.0.0.22", username="ops")
+        self.assertEqual([x["name"] for x in self.repo.search_servers("_")], ["node_1"])
+
     def test_missing_records_raise_key_error_for_mutations(self) -> None:
         with self.assertRaises(KeyError):
             self.repo.update_server(999, name="missing")
