@@ -103,7 +103,11 @@ class ServerRepositoryTests(unittest.TestCase):
     def test_search_servers_escapes_like_wildcards(self) -> None:
         self.repo.add_server(name="node_1", host="10.0.0.21", username="ops")
         self.repo.add_server(name="nodeX1", host="10.0.0.22", username="ops")
+        self.repo.add_server(name="node%2", host="10.0.0.23", username="ops")
+        self.repo.add_server(name="node!3", host="10.0.0.24", username="ops")
         self.assertEqual([x["name"] for x in self.repo.search_servers("_")], ["node_1"])
+        self.assertEqual([x["name"] for x in self.repo.search_servers("%")], ["node%2"])
+        self.assertEqual([x["name"] for x in self.repo.search_servers("!")], ["node!3"])
 
     def test_missing_records_raise_key_error_for_mutations(self) -> None:
         with self.assertRaises(KeyError):
