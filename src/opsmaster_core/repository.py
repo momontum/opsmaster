@@ -129,6 +129,37 @@ class ServerRepository:
             ).fetchall()
             return [dict(row) for row in rows]
 
+
+    def search_servers(self, query: str, *, group_id: int | None = None,
+                       monitor_enabled: bool | None = None) -> list[dict[str, Any]]:
+        """Search server name, host, or username; filters compose with the query."""
+        query = str(query).strip()
+        clauses: list[str] = []
+        params: list[Any] = []
+        if query:
+            # Escape SQL LIKE metacharacters so user input is treated literally.
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            clauses.append("(name LIKE ? ESCAPE '\\\\' COLLATE NOCASE "
+                           "OR host LIKE ? ESCAPE '\\\\' COLLATE NOCASE "
+                           "OR username LIKE ? ESCAPE '\\\\' COLLATE NOCASE)")
+            params.extend([pattern, pattern, pattern])
+        if group_id is not None:
+            clauses.append("group_id=?")
+            params.append(int(group_id))
+        if monitor_enabled is not None:
+            clauses.append("monitor_enabled=?")
+            params.append(int(monitor_enabled))
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self.database.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,name,host,port,username,group_id,credential_ref,"
+                "host_key_fingerprint,monitor_enabled,created_at,updated_at "
+                f"FROM servers{where} ORDER BY name COLLATE NOCASE,id",
+                params,
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     def update_server(self, server_id: int, **changes: Any) -> None:
         if not changes:
             return
