@@ -798,56 +798,132 @@ MainWindow.export_full_monitor_report=_export_full_monitor_report27
 ui_path.write_text(ui,encoding="utf-8")
 
 
-# SFTP upload progress support
-source = source.replace(
-    'if f:self.with_sftp(lambda sf:sf.put(f,posixpath.join(self.remote_path.text().rstrip("/") or "/",os.path.basename(f))));self.sftp_list()',
-    'if f:self.upload_sftp_with_progress(f)',
-    1
-)
-if "upload_sftp_with_progress" not in source:
+# SFTP upload and download progress support.
+# Read the finalized UI after the earlier patch stages, then persist these changes.
+source = path.read_text(encoding="utf-8")
+
+upload_anchor = 'if f:self.with_sftp(lambda sf:sf.put(f,posixpath.join(self.remote_path.text().rstrip("/") or "/",os.path.basename(f))));self.sftp_list()'
+if source.count(upload_anchor) != 1:
     raise SystemExit("SFTP upload handler anchor mismatch")
+source = source.replace(upload_anchor, 'if f:self.upload_sftp_with_progress(f)', 1)
+
+download_anchor = 'if target:self.with_sftp(lambda sf:sf.get(posixpath.join(self.remote_path.text().rstrip("/") or "/",name),target))'
+if source.count(download_anchor) != 1:
+    raise SystemExit("SFTP download handler anchor mismatch")
 source = source.replace(
-    "from PySide6.QtCore import",
-    "from PySide6.QtCore import QObject,Signal,",
-    1
+    download_anchor,
+    'if target:self.download_sftp_with_progress(remote_path_join(self.remote_path.text().rstrip("/") or "/",name),target)',
+    1,
 )
+
+ssh_import = "from .ssh import SSHClient,get_password,set_password,delete_password"
+if source.count(ssh_import) != 1:
+    raise SystemExit("SFTP helper import anchor mismatch")
+source = source.replace(
+    ssh_import,
+    ssh_import + "\nfrom .sftp_progress import remote_path_join, sftp_get_with_progress, sftp_put_with_progress",
+    1,
+)
+
+core_import = "from PySide6.QtCore import"
+widgets_import = "from PySide6.QtWidgets import"
+if core_import not in source or widgets_import not in source:
+    raise SystemExit("Qt import anchor mismatch")
+source = source.replace(core_import, core_import + " QObject,Signal,", 1)
+source = source.replace(widgets_import, widgets_import + " QProgressDialog,", 1)
+
 source += r'''
-class _SFTPUploadProgressBridge(QObject):
-    progress=Signal(int,int)
+class _SFTPTransferProgressBridge(QObject):
+    progress=Signal(object)
+    finished=Signal(bool)
+
+def _opsmaster_sftp_transfer_with_progress(self, local_file, remote, direction):
+    action="上传" if direction=="upload" else "下载"
+    dialog=QProgressDialog(f"正在{action}文件…","",0,100,self)
+    dialog.setWindowTitle(f"SFTP 文件{action}")
+    dialog.setWindowModality(Qt.WindowModal)
+    dialog.setMinimumDuration(0)
+    dialog.setCancelButton(None)
+    dialog.setAutoClose(False)
+    dialog.setAutoReset(False)
+    dialog.setValue(0)
+    dialog.setLabelText(f"文件：{os.path.basename(local_file)}\n等待 SFTP worker…")
+    if direction=="download":
+        dialog.setRange(0,0)
+    bridge=_SFTPTransferProgressBridge(self)
+    self._sftp_transfer_bridge=bridge
+    self._sftp_transfer_dialog=dialog
+
+    def update_ui(progress):
+        mb=1024*1024
+        if progress.percent is None:
+            dialog.setRange(0,0)
+        else:
+            dialog.setRange(0,100)
+            dialog.setValue(int(round(progress.percent)))
+        total_text="未知" if progress.total is None else f"{progress.total/mb:.2f} MB"
+        dialog.setLabelText(
+            f"文件：{os.path.basename(local_file)}\n"
+            f"已{action}：{progress.transferred/mb:.2f} MB / {total_text}"
+        )
+
+    def finish_ui(success):
+        if success:
+            dialog.setRange(0,100)
+            dialog.setValue(100)
+            dialog.setLabelText(f"{action}完成：{os.path.basename(local_file)}")
+            self.statusBar().showMessage(f"SFTP {action}完成：{os.path.basename(local_file)}",5000)
+            if direction=="upload":
+                self.sftp_list()
+        dialog.close()
+        if getattr(self,"_sftp_transfer_bridge",None) is bridge:
+            self._sftp_transfer_bridge=None
+            self._sftp_transfer_dialog=None
+
+    bridge.progress.connect(update_ui)
+    bridge.finished.connect(finish_ui)
+    dialog.show()
+
+    completion_sent=[False]
+    def finish_once(success):
+        if not completion_sent[0]:
+            completion_sent[0]=True
+            bridge.finished.emit(success)
+
+    def transfer(sf):
+        success=False
+        try:
+            report=lambda progress:bridge.progress.emit(progress)
+            if direction=="upload":
+                sftp_put_with_progress(sf,local_file,remote,report)
+            else:
+                sftp_get_with_progress(sf,remote,local_file,report)
+            success=True
+        finally:
+            finish_once(success)
+
+    try:
+        self.with_sftp(transfer)
+    except Exception:
+        finish_once(False)
+        raise
 
 def _opsmaster_upload_sftp_with_progress(self, local_file):
-    remote=posixpath.join(self.remote_path.text().rstrip("/") or "/",os.path.basename(local_file))
-    total=os.path.getsize(local_file)
-    dlg=QProgressDialog("正在上传文件…","",0,100,self)
-    dlg.setWindowTitle("SFTP 文件上传")
-    dlg.setWindowModality(Qt.WindowModal)
-    dlg.setMinimumDuration(0)
-    dlg.setValue(0)
-    bridge=_SFTPUploadProgressBridge(self)
-    self._sftp_upload_bridge=bridge
-    self._sftp_upload_dialog=dlg
-    def update_progress(sent, size):
-        size=max(int(size or total or 1),1)
-        sent=max(0,min(int(sent),size))
-        percent=int(sent*100/size)
-        bridge.progress.emit(percent,sent)
-    def update_ui(percent,sent):
-        mb=1024*1024
-        dlg.setLabelText(
-            f"文件：{os.path.basename(local_file)}\n"
-            f"已上传：{sent/mb:.2f} MB / {total/mb:.2f} MB\n"
-            f"进度：{percent}%"
-        )
-        dlg.setValue(percent)
-    bridge.progress.connect(update_ui)
-    # Paramiko invokes callback as bytes are transferred; with_sftp retains the
-    # existing worker/error handling used by the rest of the application.
-    def transfer(sf):
-        sf.put(local_file,remote,callback=update_progress)
-    self.with_sftp(transfer)
-    self.sftp_list()
-MainWindow.upload_sftp_with_progress=_opsmaster_upload_sftp_with_progress
-'''
+    remote=remote_path_join(
+        self.remote_path.text().rstrip("/") or "/",
+        os.path.basename(local_file),
+    )
+    _opsmaster_sftp_transfer_with_progress(self,local_file,remote,"upload")
 
-# Ensure the progress dialog widget is imported in the generated UI module.
-source = source.replace("from PySide6.QtWidgets import", "from PySide6.QtWidgets import QProgressDialog,", 1)
+def _opsmaster_download_sftp_with_progress(self, remote_file, local_file):
+    _opsmaster_sftp_transfer_with_progress(self,local_file,remote_file,"download")
+
+MainWindow.upload_sftp_with_progress=_opsmaster_upload_sftp_with_progress
+MainWindow.download_sftp_with_progress=_opsmaster_download_sftp_with_progress
+'''
+helper_source_path = Path(__file__).resolve().parent / "src" / "opsmaster_core" / "sftp.py"
+if not helper_source_path.is_file():
+    raise SystemExit(f"SFTP helper source not found: {helper_source_path}")
+helper_target = project / "opsmaster" / "sftp_progress.py"
+helper_target.write_text(helper_source_path.read_text(encoding="utf-8"), encoding="utf-8")
+path.write_text(source, encoding="utf-8")
