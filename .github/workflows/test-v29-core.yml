@@ -6,12 +6,14 @@ on:
     paths:
       - "src/**"
       - "tests/**"
+      - "OpsMaster_Patch.py"
       - ".github/workflows/test-v29-core.yml"
   pull_request:
     branches: ["main", "v2.9-dev"]
     paths:
       - "src/**"
       - "tests/**"
+      - "OpsMaster_Patch.py"
 
 permissions:
   contents: read
@@ -27,7 +29,7 @@ jobs:
           architecture: "x64"
       - name: Compile source
         shell: pwsh
-        run: python -m compileall -q src tests
+        run: python -m compileall -q src tests OpsMaster_Patch.py
       - name: Run unit tests
         shell: pwsh
         run: |
