@@ -2,13 +2,13 @@ name: OpsMaster v2.9 core tests
 
 on:
   push:
-    branches: ["v2.9-dev"]
+    branches: ["v2.9-dev", "feature/**"]
     paths:
       - "src/**"
       - "tests/**"
       - ".github/workflows/test-v29-core.yml"
   pull_request:
-    branches: ["main"]
+    branches: ["main", "v2.9-dev"]
     paths:
       - "src/**"
       - "tests/**"
