@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from opsmaster_core.sftp import (SFTPProgress, SFTPProgressReporter, remote_path_join,\n                                 sftp_get_with_progress, sftp_put_with_progress)
+from opsmaster_core.sftp import (SFTPProgress, SFTPProgressReporter, remote_path_join,
+                                 sftp_get_with_progress, sftp_put_with_progress)
 
 
 class SFTPProgressReporterTests(unittest.TestCase):
