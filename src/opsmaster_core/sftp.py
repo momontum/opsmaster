@@ -69,3 +69,17 @@ def remote_path_join(base: str, *parts: str) -> str:
     if any(not isinstance(part, str) for part in parts):
         raise TypeError("remote path parts must be strings")
     return posixpath.normpath(posixpath.join(base, *parts))
+
+
+def sftp_put_with_progress(sftp, local_path: str, remote_path: str,
+                           callback: Callable[[SFTPProgress], None]):
+    """Upload a file and normalize Paramiko transfer callbacks."""
+    return sftp.put(local_path, remote_path,
+                    callback=SFTPProgressReporter(callback))
+
+
+def sftp_get_with_progress(sftp, remote_path: str, local_path: str,
+                           callback: Callable[[SFTPProgress], None]):
+    """Download a file and normalize Paramiko transfer callbacks."""
+    return sftp.get(remote_path, local_path,
+                    callback=SFTPProgressReporter(callback))
