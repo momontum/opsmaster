@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from opsmaster_core.sftp import SFTPProgress, SFTPProgressReporter, remote_path_join
+from opsmaster_core.sftp import (SFTPProgress, SFTPProgressReporter, remote_path_join,\n                                 sftp_get_with_progress, sftp_put_with_progress)
 
 
 class SFTPProgressReporterTests(unittest.TestCase):
@@ -45,6 +45,46 @@ class SFTPProgressReporterTests(unittest.TestCase):
     def test_requires_callable_callback(self) -> None:
         with self.assertRaises(TypeError):
             SFTPProgressReporter(None)  # type: ignore[arg-type]
+
+
+class SFTPTransferTests(unittest.TestCase):
+    def test_upload_forwards_and_normalizes_paramiko_progress(self) -> None:
+        class FakeSFTP:
+            def put(self, local_path, remote_path, callback):
+                self.paths = (local_path, remote_path)
+                callback(25, 100)
+                callback(100, 100)
+                return "uploaded"
+
+        sftp = FakeSFTP()
+        updates: list[SFTPProgress] = []
+        result = sftp_put_with_progress(sftp, "local.bin", "/remote.bin", updates.append)
+
+        self.assertEqual(result, "uploaded")
+        self.assertEqual(sftp.paths, ("local.bin", "/remote.bin"))
+        self.assertEqual(updates, [
+            SFTPProgress(25, 100, 25.0, False),
+            SFTPProgress(100, 100, 100.0, True),
+        ])
+
+    def test_download_forwards_and_normalizes_paramiko_progress(self) -> None:
+        class FakeSFTP:
+            def get(self, remote_path, local_path, callback):
+                self.paths = (remote_path, local_path)
+                callback(3, 8)
+                callback(8, 8)
+                return "downloaded"
+
+        sftp = FakeSFTP()
+        updates: list[SFTPProgress] = []
+        result = sftp_get_with_progress(sftp, "/remote.bin", "local.bin", updates.append)
+
+        self.assertEqual(result, "downloaded")
+        self.assertEqual(sftp.paths, ("/remote.bin", "local.bin"))
+        self.assertEqual(updates, [
+            SFTPProgress(3, 8, 37.5, False),
+            SFTPProgress(8, 8, 100.0, True),
+        ])
 
 
 class RemotePathTests(unittest.TestCase):
