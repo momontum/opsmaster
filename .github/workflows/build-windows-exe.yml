@@ -3,10 +3,14 @@ name: Build OpsMaster Windows x64 EXE
 on:
   workflow_dispatch:
   push:
+    branches: ["v2.9-dev", "feature/**"]
     paths:
+      - "VERSION"
       - "OpsMaster_Source.tar.xz.b64"
       - "OpsMaster_Patch.py"
       - ".github/workflows/build-windows-exe.yml"
+  tags:
+    - "v*"
 
 permissions:
   contents: write
@@ -87,7 +91,7 @@ jobs:
           if (!(Test-Path 'opsmaster.ico')) { throw 'Icon ICO generation failed.' }
           if (!(Test-Path "opsmaster.ico")) { throw "Icon ICO generation failed." }
           if (Test-Path "OpsMaster.spec") { Remove-Item "OpsMaster.spec" -Force }
-          pyinstaller --noconfirm --clean --onefile --windowed --icon opsmaster.ico --name OpsMaster_v2.8 --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --icon opsmaster.ico --name OpsMaster_build --collect-all paramiko --collect-all keyring --collect-all bcrypt --collect-all cryptography --hidden-import keyring.backends.Windows --hidden-import keyring.backends.Windows.WinVaultKeyring --exclude-module tkinter --exclude-module unittest main.py
 
       - name: Read version and package release files
         id: release
@@ -97,7 +101,7 @@ jobs:
           if ($version -notmatch '^v[0-9]+\.[0-9]+(\.[0-9]+)?$') { throw "Invalid VERSION: $version" }
           $exeName = "OpsMaster_$version.exe"
           $dist = Join-Path $env:PROJECT_DIR "dist"
-          $builtExe = Join-Path $dist "OpsMaster_v2.8.exe"
+          $builtExe = Join-Path $dist "OpsMaster_build.exe"
           if (!(Test-Path $builtExe)) { throw "Built EXE missing: $builtExe" }
           $versionedExe = Join-Path $dist $exeName
           if ([IO.Path]::GetFullPath($builtExe) -ne [IO.Path]::GetFullPath($versionedExe)) {
@@ -109,7 +113,14 @@ jobs:
           "EXE_PATH=$dist/$exeName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "ZIP_PATH=$dist/$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
+      - name: Verify release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_name }}" -ne "${{ steps.release.outputs.VERSION }}") { throw "Tag and VERSION do not match." }
+
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
