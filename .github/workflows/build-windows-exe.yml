@@ -9,8 +9,8 @@ on:
       - "OpsMaster_Source.tar.xz.b64"
       - "OpsMaster_Patch.py"
       - ".github/workflows/build-windows-exe.yml"
-  tags:
-    - "v*"
+    tags:
+      - "v*"
 
 permissions:
   contents: write
