@@ -26,25 +26,18 @@ jobs:
           $encoded = (Get-Content -Raw "OpsMaster_Source.tar.xz.b64").Trim()
           [IO.File]::WriteAllBytes("OpsMaster_Source.tar.xz", [Convert]::FromBase64String($encoded))
           New-Item -ItemType Directory -Force -Path "source" | Out-Null
-          python -c "import tarfile; tarfile.open('OpsMaster_Source.tar.xz', 'r:xz').extractall('source')"
+          python -c "import tarfile; archive=tarfile.open('OpsMaster_Source.tar.xz', 'r:xz'); archive.extractall('source', filter='data')"
           $project = "source/OpsMaster"
-          Write-Host "=== SOURCE FILES ==="
-          Get-ChildItem $project -Recurse -File | ForEach-Object { Write-Host $_.FullName }
-          Write-Host "=== UI SOURCE ==="
-          Get-Content "$project/opsmaster/ui.py" | ForEach-Object { Write-Host $_ }
-          Write-Host "=== SSH SOURCE ==="
-          Get-Content "$project/opsmaster/ssh.py" | ForEach-Object { Write-Host $_ }
-          Write-Host "=== MONITORING SOURCE ==="
-          Get-Content "$project/opsmaster/monitoring.py" | ForEach-Object { Write-Host $_ }
-          Write-Host "=== WORKERS SOURCE ==="
-          Get-Content "$project/opsmaster/workers.py" | ForEach-Object { Write-Host $_ }
-          Write-Host "=== SSH AUTH CODE ==="
-          Get-ChildItem $project -Recurse -Filter *.py | Select-String -Pattern 'SSHClient|\.connect\(|auth_password|password=|keyring|get_password|set_password|password' -Context 2,3 | ForEach-Object { Write-Host ("{0}:{1}: {2}" -f $_.Path,$_.LineNumber,$_.Line) }
+          Write-Host "Extracted source file count:"
+          (Get-ChildItem $project -Recurse -File | Measure-Object).Count
+          Write-Host "Core source files:"
+          Get-ChildItem "$project/opsmaster" -File -Filter *.py | Select-Object -ExpandProperty Name
           if (!(Test-Path "$project/main.py")) {
             throw "main.py was not found in the source bundle."
           }
           python OpsMaster_Patch.py $project
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
+
 
       - name: Set up Python
         uses: actions/setup-python@v5
