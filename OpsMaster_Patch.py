@@ -460,8 +460,8 @@ class MetricChart(QWidget):
 # History store is deliberately separate from the existing asset database.
 if ui.count("self.db=Store();") != 1: raise SystemExit("2.5 store init anchor mismatch")
 ui=ui.replace("self.db=Store();","self.db=Store();self.history=MetricHistory();self.settings_store=QSettings('OpsMaster','OpsMaster');self._latest_metrics={};",1)
-ui=ui.replace('self.setWindowTitle("OpsMaster 2.2 · Linux Fleet Operations")','self.setWindowTitle("OpsMaster 2.5 · Linux Fleet Operations")',1)
-ui=ui.replace('sl.addStretch();sl.addWidget(QLabel("v2.2.0 · Windows x64"))','sl.addStretch();sl.addWidget(QLabel("v2.5.0 · Windows x64"))',1)
+ui=ui.replace('self.setWindowTitle("OpsMaster 2.2 · Linux Fleet Operations")','self.setWindowTitle("OpsMaster 2.9 · Linux Fleet Operations")',1)
+ui=ui.replace('sl.addStretch();sl.addWidget(QLabel("v2.2.0 · Windows x64"))','sl.addStretch();sl.addWidget(QLabel("v2.9.0 · Windows x64"))',1)
 ui=ui.replace("self.timer.start(15000)","self.timer.start(max(5,int(self.settings_store.value('monitor_interval_sec',15)))*1000)",1)
 if ui.count("self.db.save_metrics(sid,m)") != 1: raise SystemExit("2.5 metric save anchor mismatch")
 ui=ui.replace("self.db.save_metrics(sid,m)","self.db.save_metrics(sid,m)\n                self._latest_metrics[sid]=dict(m)\n                self.history.add(sid,m,int(self.settings_store.value('retention_days',30)))",1)
